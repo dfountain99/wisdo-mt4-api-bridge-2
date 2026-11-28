@@ -43,6 +43,19 @@ export function genesisTerrainSurfaceColor(x,z){
  const detail=valueNoise(x/14,z/14,137);
  const broad=valueNoise(x/52,z/52,41);
  const shade=.84+detail*.24+broad*.12;
+ const h=terrainHeight(x,z);
+ const slope=Math.hypot((terrainHeight(x+2,z)-terrainHeight(x-2,z))/4,
+   (terrainHeight(x,z+2)-terrainHeight(x,z-2))/4);
+ const alpine=Math.max(0,Math.min(1,(h-30)/22));
+ const exposed=Math.max(0,Math.min(1,(slope-.24)/.65));
+ const rockMix=Math.max(alpine*.45,exposed*.8);
+ const strata=valueNoise(x/7+h/11,z/24,311);
+ const rock=[.46+strata*.14,.43+strata*.13,.40+strata*.12];
+ const snowMix=Math.max(0,Math.min(1,(h-44)/16))*(1-exposed*.8);
+ for(let i=0;i<3;i++){
+   base[i]=base[i]*(1-rockMix)+rock[i]*rockMix;
+   base[i]=base[i]*(1-snowMix)+[.88,.91,.94][i]*snowMix;
+ }
  return base.map((channel,i)=>i===3?channel:
    Math.max(.025,Math.min(1,channel*shade+(i===1?.014:0))));
 }
