@@ -585,11 +585,22 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     if(!scene||!game)return;
     const dark=game.world.timeOfDay==='Night'||game.world.timeOfDay==='Dusk';
     const rainy=String(game.world.weather||'').toLowerCase().includes('rain');
-    lighting.intensity=dark?.57:rainy?.92:1.07;
+    const dusk=game.world.timeOfDay==='Dusk';
+    const dawn=game.world.timeOfDay==='Dawn';
+    const twilight=dusk||dawn;
+    lighting.intensity=twilight?.68:dark?.40:rainy?.78:.96;
+    lighting.diffuse=new BABYLON.Color3(...(dark&&!dusk?[.65,.76,1]:rainy?[.78,.85,.93]:[.92,.96,1]));
     lighting.groundColor=dark
       ?new BABYLON.Color3(.15,.19,.29):new BABYLON.Color3(.22,.29,.24);
-    if(sunLight)sunLight.intensity=dark?.22:rainy?.48:.76;
-    const biome=biomeAt(player?.position.x||game.position.x,player?.position.z||game.position.z).id;
+    if(sunLight){
+      sunLight.intensity=twilight?.54:dark?.12:rainy?.32:.92;
+      sunLight.diffuse=new BABYLON.Color3(...(twilight?[1,.64,.38]:dark?[.56,.70,1]:rainy?[.80,.85,.92]:[1,.95,.85]));
+      sunLight.direction.set(-.5,twilight?-.30:dark?-.65:-1,.55);
+    }
+    const mobile=matchMedia('(max-width:950px)').matches;
+    scene.fogStart=rainy?48:95;
+    scene.fogEnd=rainy?(mobile?185:245):(mobile?340:490);
+    const biome=biomeAt(player?.position.x??game.position.x,player?.position.z??game.position.z).id;
     const sky={
       forest:[.11,.30,.32],neon:[.055,.095,.20],titan:[.29,.16,.12],
       aether:[.19,.24,.38],crystal:[.10,.25,.32],marsh:[.09,.24,.23],
@@ -609,7 +620,9 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       (dark?'#070c24':bright[0])+' 0%,'+(dark?'#28405b':bright[1])+' 70%,'+
       (dark?'#263e4e':'#325d55')+' 100%)';
     scene.clearColor=new BABYLON.Color4(0,0,0,0);
-    scene.fogColor=new BABYLON.Color3(...sky.map(x=>x*(dark?.50:1)));
+    const horizon=dark?[.12,.19,.28]:rainy?[.40,.46,.49]:[.48,.62,.68];
+    const fogBlend=rainy?.82:.72;
+    scene.fogColor=new BABYLON.Color3(...sky.map((x,i)=>x*(1-fogBlend)+horizon[i]*fogBlend));
   }
   function syncCompanion(){
     const id=game?.creatureCompanion;
