@@ -207,6 +207,14 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
      if(LANDMARKS.some(w=>Math.hypot(w.x-x,w.z-z)<18))continue;
      const y=terrainHeight(x,z),variation=.75+rng(cx,cz,i,12)*.85;
      const style=biomeAt(x,z).id;
+     if(['forest','marsh','aether'].includes(style)){
+       const slope=Math.hypot((terrainHeight(x+2,z)-terrainHeight(x-2,z))/4,
+         (terrainHeight(x,z+2)-terrainHeight(x,z-2))/4);
+       if(y>48||slope>.65){
+         groundRocks.push(matrix(x,y+.25,z,variation,.7*variation,variation,rng(cx,cz,i,7)*6.28));
+         continue;
+       }
+     }
      // Place genuine textured glTF mesh instances when the CC0 art pack is loaded.
      // Original procedural shapes remain available in case assets fail to load.
      if(artLibrary&&['forest','marsh','aether'].includes(style)){
@@ -308,8 +316,20 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
      m.parent=root;m.material=flowers;addThin(m,blossoms);
    }
    if(groundRocks.length){
-     const m=BABYLON.MeshBuilder.CreateCylinder('rocks-'+key,
-       {height:1,diameterTop:.5,diameterBottom:1.2,tessellation:6},scene);
+     const m=BABYLON.MeshBuilder.CreateIcoSphere('rocks-'+key,{radius:.65,subdivisions:2,flat:false},scene);
+     const positions=m.getVerticesData(BABYLON.VertexBuffer.PositionKind);
+     const normals=[];
+     for(let i=0;i<positions.length;i+=3){
+       const x=positions[i],y=positions[i+1],z=positions[i+2];
+       const variation=.78+.44*valueNoise(x*5+y*3,z*5+y*2,719);
+       positions[i]=x*variation;
+       positions[i+1]=y*variation*.86;
+       positions[i+2]=z*variation;
+     }
+     BABYLON.VertexData.ComputeNormals(positions,m.getIndices(),normals);
+     m.setVerticesData(BABYLON.VertexBuffer.PositionKind,positions);
+     m.setVerticesData(BABYLON.VertexBuffer.NormalKind,normals);
+     m.refreshBoundingInfo();
      m.parent=root;m.material=stone;addThin(m,groundRocks);
    }
    if(sparkles.length){
