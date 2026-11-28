@@ -131,7 +131,34 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
  const snow=mat('aether-stone','#9eabd9',{glow:.09});
  const metal=mat('neon-metal','#3c627b');
  const lava=mat('titan-molten','#f77b43',{glow:.5});
- const water=mat('marsh-water','#267d87',{glow:.1,alpha:.75});
+ const water=mat('marsh-water','#315d60',{alpha:.88});
+ // Seamless procedural ripple normals: one shared 128px texture, no reflection render pass.
+ const waterRipple=new BABYLON.DynamicTexture('genesis-water-ripples',{width:128,height:128},scene,true);
+ const rippleCtx=waterRipple.getContext(),ripplePixels=rippleCtx.createImageData(128,128);
+ for(let j=0;j<128;j++)for(let i=0;i<128;i++){
+   const u=i/128*Math.PI*2,v=j/128*Math.PI*2;
+   const dx=.22*Math.cos(3*u+2*v)+.12*Math.cos(7*u-3*v);
+   const dy=.19*Math.cos(3*u+2*v)-.10*Math.cos(7*u-3*v);
+   const len=Math.hypot(dx,dy,1),k=(j*128+i)*4;
+   ripplePixels.data[k]=Math.round(127.5*(1+dx/len));
+   ripplePixels.data[k+1]=Math.round(127.5*(1+dy/len));
+   ripplePixels.data[k+2]=Math.round(127.5*(1+1/len));
+   ripplePixels.data[k+3]=255;
+ }
+ rippleCtx.putImageData(ripplePixels,0,0);waterRipple.update();
+ waterRipple.gammaSpace=false;
+ waterRipple.wrapU=BABYLON.Texture.WRAP_ADDRESSMODE;
+ waterRipple.wrapV=BABYLON.Texture.WRAP_ADDRESSMODE;
+ waterRipple.uScale=8;waterRipple.vScale=8;
+ waterRipple.level=.45;
+ water.bumpTexture=waterRipple;
+ water.specularColor=new BABYLON.Color3(.45,.52,.55);
+ water.specularPower=96;
+ const rippleObserver=scene.onBeforeRenderObservable.add(()=>{
+   const dt=Math.min(.1,scene.getEngine().getDeltaTime()/1000);
+   waterRipple.uOffset=(waterRipple.uOffset+dt*.018)%1;
+   waterRipple.vOffset=(waterRipple.vOffset+dt*.011)%1;
+ });
  const glass=mat('neon-glass','#6be9f6',{glow:.55});
  const flowers=mat('glow-flora','#62f6b6',{glow:.38});
  function leafMaterial(biome){
@@ -473,6 +500,8 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
    photoMaterials.clear();
    for(const texture of microBumps.values())texture.dispose();
    microBumps.clear();
+   scene.onBeforeRenderObservable.remove(rippleObserver);
+   waterRipple.dispose();
    terrainMat.dispose();groundTex.dispose();
    for(const m of materialCache.values())m.dispose(false,false);
    artLibrary?.dispose();photoSurfaces?.dispose();
