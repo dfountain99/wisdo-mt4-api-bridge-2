@@ -75,3 +75,41 @@
 .lm-diag-good{color:#4bf1ae;font-size:10px}.lm-diag-bad{color:#f7a681;font-size:10px}
 .lm-diag-reason{border-left:2px solid #f4b96e;grid-template-columns:1fr}
 .lm-diag-reason small{grid-column:1}
+
+/* Ascension operations console: presentation only, retains all existing form fields. */
+.wisdo-command-overlay:has(.lm-ascension){--lm-bg:#09111b;--lm-panel:#142131;--lm-panel2:#101d2b;--lm-line:#314359;--lm-muted:#adbed0;--lm-blue:#93d6ff;background:radial-gradient(ellipse at 50% 0,#1d344a,#09111b 65%);scroll-behavior:smooth}
+.lm-ascension{max-width:1680px;padding:clamp(10px,2vw,28px)}
+.lm-ascension .lm-top{border-radius:14px;background:#0c1724f5;box-shadow:0 10px 30px #0004}
+.lm-ascension .lm-scope div{background:#111e2c}
+.lm-section-nav{display:flex;gap:6px;overflow-x:auto;padding:12px 0;scrollbar-width:thin}
+.lm-section-nav a{white-space:nowrap;text-decoration:none;border:1px solid #354960;border-radius:8px;padding:9px 12px;color:#d9e8fa;font-size:12px;font-weight:650;background:#101e2c}
+.lm-section-nav a:last-child{border-color:#8eb6d0;color:#a9e0ff}
+.lm-ascension :is(section,[id]){scroll-margin-top:120px}
+.lm-ascension .lm-grid{gap:20px;margin-top:20px;grid-template-columns:minmax(0,1.65fr) minmax(290px,.8fr)}
+.lm-ascension .lm-main,.lm-ascension .lm-side{gap:16px}
+.lm-ascension .lm-card{padding:clamp(14px,2vw,23px);border-radius:14px;background:linear-gradient(145deg,#152336,#0c1622);box-shadow:0 8px 26px #0003}
+.lm-ascension .lm-card-head{padding-bottom:12px;border-bottom:1px solid #314359;align-items:center}
+.lm-ascension .lm-card-head h2,.lm-ascension .lm-card-head h3{font-size:clamp(16px,1.6vw,22px);letter-spacing:-.02em;margin-top:4px}
+.lm-ascension .lm-label{font-size:10px;letter-spacing:.13em;color:#8db2d2}
+.lm-ascension .lm-command-title h1{font-size:clamp(25px,3vw,38px);letter-spacing:-.035em}
+.lm-operation-heading{display:flex;justify-content:space-between;gap:8px;margin-top:20px;align-items:center;color:#a6c6e0;font-size:10px;letter-spacing:.08em}
+.lm-operation-heading b{color:#e2c68c;text-align:right}
+.lm-ascension .lm-quick{gap:8px;margin-top:10px}
+.lm-ascension .lm-quick button{background:#152638;border:1px solid #42566d;border-radius:10px;padding:12px 9px;min-height:58px;color:#e5edf8;font-size:11px;font-weight:700}
+.lm-ascension .lm-quick button.good{border-color:#39765e;background:#153326;color:#b9f5d2}
+.lm-ascension .lm-quick button.danger{border-color:#9e4f58;background:#371e28;color:#ffc2c4}
+.lm-ascension .lm-quick button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+.lm-ascension .lm-btn span{color:#b7c8d9;line-height:1.3;font-size:10px}
+.lm-ascension .lm-metric,.lm-ascension .lm-data{background:#0b1623;border-color:#34475a;border-radius:10px}
+.lm-ascension .lm-metric strong{font-size:clamp(17px,2vw,24px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.lm-ascension .lm-data b{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.lm-ascension .lm-table th{color:#b0c4d8;background:#111f2e}
+.lm-ascension .lm-table tbody tr:nth-child(even){background:#192a3b66}
+.lm-ascension .lm-table td{font-size:12px;font-variant-numeric:tabular-nums}
+.lm-ascension .lm-receipt{background:#091420;border-left:3px solid #c5a96d}
+.lm-ascension .lm-receipt.ok{border-left-color:#67d9a6}.lm-ascension .lm-receipt.fail{border-left-color:#ff858c}
+.lm-ascension .lm-account-select{min-height:44px}
+.lm-ascension :is(button,a,input,select,summary):focus-visible{outline:2px solid #a4dcff;outline-offset:3px}
+@media(max-width:980px){.lm-ascension .lm-grid{grid-template-columns:1fr}.lm-ascension .lm-main,.lm-ascension .lm-side{gap:12px}}
+@media(max-width:650px){.lm-ascension :is(section,[id]){scroll-margin-top:16px}.lm-ascension .lm-section-nav{padding:8px 0}.lm-ascension .lm-operation-heading{align-items:flex-start}.lm-ascension .lm-grid{gap:10px}.lm-ascension .lm-quick button{min-height:48px}.lm-ascension .lm-top{padding:10px}}
+@media(prefers-reduced-motion:reduce){.wisdo-command-overlay:has(.lm-ascension){scroll-behavior:auto}.lm-ascension *,.lm-ascension *:before,.lm-ascension *:after{animation:none!important;transition:none!important}}
