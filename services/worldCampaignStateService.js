@@ -222,6 +222,7 @@ export class WorldCampaignStateService {
         accountNumberMasked: (account.mt4Login || account.accountNumber) ? `****${String(account.mt4Login || account.accountNumber).slice(-4)}` : '',
         mt4Login: clean(account.mt4Login || account.accountNumber || snapshot.accountNumber, 32) || null,
         brokerServer: clean(account.brokerServer || account.server || snapshot.brokerServer, 100) || null,
+        demoVerified: snapshot.isDemo === true,
         accountType: snapshot.isDemo === true ? 'DEMO' : snapshot.isDemo === false ? 'LIVE' : clean(account.type || account.accountType || 'UNKNOWN', 16).toUpperCase(),
         shared: Boolean(account.shared),
         sharePermission: account.sharePermission || null,
@@ -260,6 +261,7 @@ export class WorldCampaignStateService {
         if (!control) return null;
         const health = executionHealth(account, snapshot);
         const age = Math.max(0, (Date.now() - Date.parse(account.latestSnapshot?.receivedAt || account.lastSyncAt || 0)) / 1000);
+        if(control.managerOpsVersion===6101){control.session={...control.session,reported:false,entryAllowed:null,windowAllowed:null,scheduleEnforced:null};control.marketSense=null;}
         return { ...control, live: health.commandLinkReady && snapshot.expertEnabled === true && control.enabled && control.ageSeconds + age <= 30 };
       })(),
       executionHealth: executionHealth(account, snapshot),
