@@ -1,5 +1,5 @@
-import { createGenesisTerrain } from './genesisTerrain.js?v=11';
-import { loadGenesisArtLibrary } from './genesisArtLibrary.js?v=15';
+import { createGenesisTerrain } from './genesisTerrain.js?v=12';
+import { loadGenesisArtLibrary } from './genesisArtLibrary.js?v=16';
 import { loadGenesisPhotoSurfaces,genesisSceneDisposed }
   from './genesisPhotoSurfaces.js?v=6';
 import { buildGenesisHybrid } from './genesisCreatureVisuals.js?v=7';
@@ -517,7 +517,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
         catch(error){console.warn('Genesis explorer animation unavailable:',error);}
         if(shadowGenerator)for(const mesh of player.getChildMeshes(false))
           if(mesh.getTotalVertices?.()>0&&!mesh.isDisposed())shadowGenerator.addShadowCaster(mesh);
-        const loaded=Object.entries(library.sources).filter(([,source])=>source==='reality').map(([key])=>key);
+        const loaded=['tree1','tree2','tree3','bush','explorer'].filter(key=>library.sources[key]==='reality');
         announce('Original/reality models: '+(loaded.join(', ')||'none')+' ('+loaded.length+'/5). Remaining models use fallback.');
         if(library.failures.length)console.warn('Some Genesis GLB assets failed:',library.failures);
       }else library.dispose();
