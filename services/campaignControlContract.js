@@ -138,6 +138,14 @@ export function campaignPacket(action, body, state) {
   const burstCount = Number(body.burstCount || 0);
   if (definition.code === 12 && (!Number.isInteger(burstCount) || burstCount < 1 || burstCount > 10)) fail('A SONIC window allows 1 to 10 entries, each subject to the normal EA gates.');
   const tickets = [...new Set(Array.isArray(body.tickets) ? body.tickets.map(Number) : [])];
+  // The 6.10 RC2 adapter deliberately implements only two ticket-bound demo operations.
+  if(c.managerOpsVersion===6101){
+    if(state.account?.demoVerified!==true)fail('6.10 RC2 requires a Reporter-confirmed demo account.');
+    if(!['SET_STOP_ATR','TRIM_CAMPAIGN'].includes(action))fail('6.10 RC2 does not implement this operation.');
+    if(body.persistRuntime===true||Number(body.runtimeScope)===2)fail('6.10 RC2 supports one-time changes only.');
+    if(!tickets.length||tickets.length>12||tickets.some(t=>!Number.isSafeInteger(t)||!c.positions.some(p=>p.ticket===t&&(action!=='TRIM_CAMPAIGN'||p.role===1))))fail('6.10 RC2 requires 1–12 exact eligible tickets; trim is add-on only.');
+    if(body.symbol!=null&&String(body.symbol)!==String(c.symbol)||body.magicNumber!=null&&Number(body.magicNumber)!==Number(c.magic))fail('6.10 RC2 lane changed.');
+  }
   if ([8, 10, 11, 13, 14].includes(definition.code) && (!tickets.length || tickets.length > 12 || tickets.some(t => !c.positions.some(p => p.ticket === t && p.role !== 0)))) fail('Select up to 12 collectors or runners in this campaign; HOLD assignments stay protected.');
   if (definition.code === 17 && (tickets.length > 12 || tickets.some(t => !c.positions.some(p => p.ticket === t)))) fail('Trim targets must be active positions from this campaign.');
   let stopAtr = Number(body.stopAtr || 0);
