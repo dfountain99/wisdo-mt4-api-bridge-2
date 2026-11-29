@@ -35,7 +35,7 @@ export function registerCampaignMentorRoutes(app,{currentUserId,env=process.env,
   app.post('/api/wisdo/campaign-mentor/explain',async(req,res)=>{
     res.set('Cache-Control','no-store');
     const id=String(currentUserId(req)||'');
-    if(!id||id==='website-buyer')return res.status(401).json({ok:false,error:'Sign in required.'});
+    if(!id||(env.NODE_ENV==='production'&&!/^\d{17,20}$/.test(id)))return res.status(401).json({ok:false,error:'Sign in required.'});
     // Reject cross-site browser submissions; no credentials or identifiers sent to AI.
     if(req.get('sec-fetch-site')==='cross-site'||!req.is('application/json'))return res.status(403).json({ok:false,error:'Same-site JSON only.'});
     if(!req.body||typeof req.body!=='object'||Array.isArray(req.body)||JSON.stringify(req.body).length>12000)return res.status(413).json({ok:false,error:'Context too large.'});
