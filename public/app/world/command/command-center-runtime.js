@@ -21,7 +21,7 @@ function ensureStyles(){
   link.href=href;
   let aether=document.querySelector('link[data-wisdo-aether-prism]');
   if(!aether){aether=document.createElement('link');aether.rel='stylesheet';aether.dataset.wisdoAetherPrism='1';document.head.appendChild(aether);}
-  aether.href='/app/world/command/aether-prism-v1.css?v=20261030-aether-prism-1';
+  aether.href='/app/world/command/aether-prism-v1.css?v=20261129-campaign-academy';
 }
 
 function markup(){
@@ -63,6 +63,7 @@ function markup(){
           </section>
         </div>
         <footer class="ap-footer">
+          <a class="ap-academy-link" href="/app/campaign-academy" target="_blank" rel="noopener noreferrer"><span>PRISM · READ-ONLY MENTOR</span><strong>Open Campaign Academy ↗</strong><small>Train tracks · Trade memory · ATLAS Gold</small></a>
           <button id="apDrawdownAdd" class="ap-drawdown" type="button" data-prism-ready="false" aria-disabled="true" title="PRISM EA receiver not verified; select to view diagnostics">DRAWDOWN ADD</button>
           <div class="ap-prism-status" role="status" aria-live="polite"><b id="apPrismState">PRISM RECEIVER NOT VERIFIED</b> · <span id="apCharacterMood">SENTINEL · OBSERVING</span></div>
           <div class="ap-footnote" id="apRecoveryNotice">Core and PRISM results stay separate. Trading requests require verified EA receiver capability and acknowledgement.</div>
