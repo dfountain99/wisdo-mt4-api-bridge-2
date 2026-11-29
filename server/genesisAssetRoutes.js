@@ -16,9 +16,18 @@ export const genesisTextureDirectory=fileURLToPath(
   new URL('../public/assets/genesis/textures/',import.meta.url)
 );
 
+export const genesisRealityDirectory=fileURLToPath(new URL('../public/assets/genesis/reality/',import.meta.url));
+
 export function registerGenesisAssetRoutes(app,{
- directory=genesisModelDirectory,textureDirectory=genesisTextureDirectory
+ directory=genesisModelDirectory,textureDirectory=genesisTextureDirectory,realityDirectory=genesisRealityDirectory
 }={}){
+ app.use('/assets/genesis/reality',express.static(realityDirectory,{
+  index:false,dotfiles:'deny',fallthrough:false,maxAge:'10m',
+  setHeaders(res,path){
+   res.setHeader('Content-Type',path.endsWith('.b64')?'text/plain; charset=utf-8':'model/gltf-binary');
+   res.setHeader('X-Content-Type-Options','nosniff');
+  },
+ }));
  app.use('/assets/genesis/models',express.static(directory,{
   index:false,
   dotfiles:'deny',
