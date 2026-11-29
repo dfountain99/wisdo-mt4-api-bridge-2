@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { registerCampaignMentorRoutes } from './campaignMentorRoutes.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -5000,6 +5001,8 @@ export async function startApiServer({ config, mt4SyncService, mt4CommandService
     const returnTo = safeReturnPath(req.originalUrl || req.path, '/app/dashboard');
     return res.redirect(`/login?returnTo=${encodeURIComponent(returnTo)}`);
   });
+  registerCampaignMentorRoutes(app, { currentUserId });
+
   // Public '/' is owned by registerDeadshotCommandCenterRoutes / tcLandingPage. Legacy publicHomePage route disabled.
 
   app.get('/member', async (req, res) => {
