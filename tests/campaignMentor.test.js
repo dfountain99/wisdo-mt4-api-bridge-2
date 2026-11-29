@@ -31,6 +31,10 @@ test('reject unauthenticated, cross-site and oversized requests',async()=>{
  assert.equal((await fixture()({},'same-origin',false)).code,403);
  assert.equal((await fixture()({question:'a'.repeat(13000)})).code,413);
 });
+test('production requires a signed Discord-style member ID',async()=>{
+ assert.equal((await fixture({id:'guest',env:{NODE_ENV:'production'}})({})).code,401);
+ assert.equal((await fixture({id:'123456789012345678',env:{NODE_ENV:'production'}})({})).code,200);
+});
 test('provider calls require consent; failure returns rules and cooldown',async()=>{
  let calls=0;const invoke=fixture({env:{OPENAI_API_KEY:'test-only'},fetchImpl:async()=>{calls++;throw Error('provider failed')}});
  assert.equal((await invoke({})).data.mode,'rules');assert.equal(calls,0);
