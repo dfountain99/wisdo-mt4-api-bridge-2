@@ -112,7 +112,10 @@ export class WorldCommandCenterService {
       if(key==='CHAIN_RESUME' && !snapshot.campaignControl?.behaviorPaused){available=false;reason='Chain is not paused.';}
       if (['COUNTER_IF_VALID','DIRECTIONAL_ENTRY_IF_VALID'].includes(key) && Number(snapshot.campaignControl?.behaviorVersion||0)===13){available=false;reason='V13 assigns these operation IDs to staged-chain controls.';}
       if (key==='SET_EA_SCHEDULE' && (!supportsScheduleClock(snapshot.campaignControl))) {available=false;reason='Weekly schedule requires a compatible HIGHTOWER v6.21 or Rewire v6.12 EA with the matching updated Reporter; the website alone cannot enforce hours.';}
-      if(snapshot.campaignControl?.managerOpsVersion===6101 && (CAMPAIGN_ACTIONS[key]||key==='SET_EA_SCHEDULE')){
+      if(snapshot.campaignControl?.managerOpsVersion===6101 && key==='SET_EA_SCHEDULE'){
+        if(snapshot.account?.demoVerified!==true||snapshot.campaignControl.scheduleVersion!==2||!supportsScheduleClock(snapshot.campaignControl)){available=false;reason='CHRONOS requires a Reporter-confirmed demo account, locally armed RC3 schedule receiver and no scoped pending orders.';}
+      }
+      if(snapshot.campaignControl?.managerOpsVersion===6101 && CAMPAIGN_ACTIONS[key]){
         if(snapshot.account?.demoVerified!==true||!['SET_STOP_ATR','TRIM_CAMPAIGN'].includes(key)){available=false;reason='6.10 RC2 is demo-only and supports only one-time stop tightening and add-on trims.';}
         else if(snapshot.campaignControl.phase!==1||!snapshot.campaignControl.positions?.some(p=>key!=='TRIM_CAMPAIGN'||p.role===1)){available=false;reason='6.10 RC2 requires an active eligible ticket; trims exclude core holds.';}
       }
@@ -194,6 +197,8 @@ export class WorldCommandCenterService {
     const affected = this.affectedFor(snapshot, action, body);
     const weeklyMasks=action==='SET_EA_SCHEDULE'?normalizeWeeklyMasks(body.slotMasks):null;
     const scheduleClock=action==='SET_EA_SCHEDULE'?normalizeScheduleClock(body.scheduleClock):null;
+    const chronos=action==='SET_EA_SCHEDULE'&&snapshot.campaignControl?.managerOpsVersion===6101;
+    if(chronos && (snapshot.account?.demoVerified!==true||snapshot.campaignControl.scheduleVersion!==2))throw Object.assign(new Error('RC3 requires verified demo schedule receiver.'),{statusCode:409});
     if(action==='SET_EA_SCHEDULE'&&!supportsScheduleClock(snapshot.campaignControl,scheduleClock)){
       throw Object.assign(new Error('Selected clock requires the compatible live EA and Reporter.'),{statusCode:409});
     }
@@ -228,6 +233,7 @@ export class WorldCommandCenterService {
       clientCommandId,
       holdRequiredMs: rc2 ? 1800 : definition.directManager ? 0 : definition.level >= 3 ? 1800 : 700,
       receiverVersion:rc2?6101:null,
+      scheduleReceiverVersion:chronos?6101:null,
       usedAt: null,
       snapshotGeneratedAt: snapshot.generatedAt,
       accountState: {
@@ -246,7 +252,7 @@ export class WorldCommandCenterService {
       confirmationToken: token,
       clientCommandId,
       action,
-      label: rc2?(action==='SET_STOP_ATR'?'DEMO · Tighten existing stops once':'DEMO · Trim selected add-ons only'):action==='SET_EA_SCHEDULE'?'Apply '+(scheduleClock==='EASTERN'?'Eastern-time':'broker-time')+' weekly entry schedule':definition.label,
+      label: rc2?(action==='SET_STOP_ATR'?'DEMO · Tighten existing stops once':'DEMO · Trim selected add-ons only'):action==='SET_EA_SCHEDULE'?(chronos?'DEMO CHRONOS · Apply ':'Apply ')+(scheduleClock==='EASTERN'?'Eastern-time':'broker-time')+' weekly entry schedule':definition.label,
       schedule: action==='SET_EA_SCHEDULE'?{clock:scheduleClock,masks:weeklyMasks,symbol:proposal.symbol,magicNumber:proposal.magicNumber}:null,
       safetyLevel: definition.level,
       scope: definition.scope,
@@ -333,6 +339,9 @@ export class WorldCommandCenterService {
       if(c?.managerOpsVersion!==6101||current.account?.demoVerified!==true||String(c.symbol)!==String(proposal.packet?.symbol)||Number(c.magic)!==Number(proposal.packet?.magicNumber))throw Object.assign(new Error('RC2 demo receiver changed after preview.'),{statusCode:409});
     } else if(proposal.packet&&current.campaignControl?.managerOpsVersion===6101)throw Object.assign(new Error('Receiver changed to RC2 after preview.'),{statusCode:409});
     if (proposal.packet) campaignPacket(proposal.action, { ...proposal.packet, tickets: proposal.packet.tickets.split(',').filter(Boolean) }, current);
+    if(proposal.action==='SET_EA_SCHEDULE'&&(proposal.scheduleReceiverVersion===6101||current.campaignControl?.managerOpsVersion===6101)){
+      if(proposal.scheduleReceiverVersion!==6101||current.campaignControl?.managerOpsVersion!==6101||current.account?.demoVerified!==true||current.campaignControl?.scheduleVersion!==2)throw Object.assign(new Error('RC3 demo schedule receiver changed after preview.'),{statusCode:409});
+    }
     if (proposal.action==='SET_EA_SCHEDULE' && (String(current.campaignControl?.symbol)!==String(proposal.symbol)||Number(current.campaignControl?.magic)!==Number(proposal.magicNumber)||!supportsScheduleClock(current.campaignControl,proposal.scheduleClock))) {const error=new Error('Bound schedule receiver changed before confirmation.');error.statusCode=409;throw error;}
     if (proposal.inFlight) { const error = new Error('Command is already being queued.'); error.statusCode = 409; throw error; }
     proposal.inFlight = true;
