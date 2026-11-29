@@ -2,7 +2,9 @@
 const text = (v, max=120) => typeof v === 'string' ? v.slice(0,max) : '';
 const number = v => typeof v === 'number' && Number.isFinite(v) ? v : null;
 export function sanitizeMentorContext(input={}) {
-  const t=input.trade||{}, c=input.campaign||{}, m=input.macro||{};
+  const t=input?.trade||{}, c=input?.campaign||{}, m=input?.macro||{};
+  const published=Date.parse(m.publishedAt), expiry=Date.parse(m.expiresAt), now=Date.now();
+  const fresh=Number.isFinite(published)&&Number.isFinite(expiry)&&published<=now&&expiry>now&&expiry-published<=86400000&&Boolean(text(m.headline,200).trim()&&text(m.source,200).trim());
   return {
     trade:{symbol:text(t.symbol,24),side:['buy','sell'].includes(t.side)?t.side:null,
       entry:number(t.entry),price:number(t.price),observedStop:number(t.observedStop),observedTarget:number(t.observedTarget),
@@ -10,13 +12,14 @@ export function sanitizeMentorContext(input={}) {
       netProfit:number(t.netProfit),closed:t.closed===true,observedPriceR:number(t.observedPriceR)},
     campaign:{phase:number(c.phase),direction:number(c.direction),rail:number(c.rail),goal:number(c.goal),fresh:c.fresh===true,
       intent:number(c.intent),session:text(c.session,30),levels:Array.isArray(c.levels)?c.levels.slice(0,16).map(number).filter(v=>v!==null):[]},
-    macro:{headline:text(m.headline,200),summary:text(m.summary,1500),source:text(m.source,200),publishedAt:text(m.publishedAt,40),expiresAt:text(m.expiresAt,40),state:text(m.state,30)},
-    question:text(input.question,500),dataMode:input.dataMode==='demo'?'demo':'user_supplied_snapshot'
+    macro:fresh?{headline:text(m.headline,200),summary:text(m.summary,1500),source:text(m.source,200),publishedAt:text(m.publishedAt,40),expiresAt:text(m.expiresAt,40),state:'fresh'}:{state:m.state==='missing'?'missing':'stale'},
+    question:text(input?.question,500),dataMode:input?.dataMode==='demo'?'demo':'user_supplied_snapshot'
   };
 }
 export function deterministicMentor(ctx){
   const t=ctx.trade,c=ctx.campaign,m=ctx.macro;
   const out=[];
+  out.push(ctx.dataMode==='demo'?'Training simulation; no actual broker data.':'User-supplied snapshot; not independently verified by this endpoint.');
   out.push(t.side&&t.entry!==null?'The observed '+t.side+' position entered at '+t.entry+'.':'No verified position was supplied.');
   if(t.firstSeenStop!==null&&t.firstSeenTarget!==null)out.push('The earliest observed protection and objective were '+t.firstSeenStop+' and '+t.firstSeenTarget+'. These may not be the original order settings.');
   if(t.observedPriceR!==null)out.push('Movement since entry is '+t.observedPriceR.toFixed(2)+' observed price-R, not realized cash return.');
@@ -35,10 +38,10 @@ export function registerCampaignMentorRoutes(app,{currentUserId,env=process.env,
     if(!id||id==='website-buyer')return res.status(401).json({ok:false,error:'Sign in required.'});
     // Reject cross-site browser submissions; no credentials or identifiers sent to AI.
     if(req.get('sec-fetch-site')==='cross-site'||!req.is('application/json'))return res.status(403).json({ok:false,error:'Same-site JSON only.'});
-    if(!req.body||JSON.stringify(req.body).length>12000)return res.status(413).json({ok:false,error:'Context too large.'});
+    if(!req.body||typeof req.body!=='object'||Array.isArray(req.body)||JSON.stringify(req.body).length>12000)return res.status(413).json({ok:false,error:'Context too large.'});
     const ctx=sanitizeMentorContext(req.body);
     const fallback=deterministicMentor(ctx);
-    if(!env.OPENAI_API_KEY)return res.json({ok:true,mode:'rules',explanation:fallback});
+    if(req.body.aiConsent!==true||!env.OPENAI_API_KEY)return res.json({ok:true,mode:'rules',explanation:fallback});
     const now=Date.now();
     for(const [key,time] of last)if(now-time>60000)last.delete(key);
     if(active>=2||last.size>=250||now-(last.get(id)||0)<15000)return res.status(429).json({ok:false,error:'Mentor is busy. Try later.'});
