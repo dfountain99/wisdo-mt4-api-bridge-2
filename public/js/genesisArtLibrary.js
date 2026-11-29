@@ -58,6 +58,18 @@ export async function loadGenesisArtLibrary(scene){
   } catch(error) {
     console.warn('Genesis reality asset failed; using bundled fallback:',key,error);
   }
+  try {
+    const encoded=await fetch(realityUrl+'.b64',{credentials:'same-origin'});
+    if(encoded.ok){
+      const bytes=decodeGenesisGlb64(await encoded.text());
+      const url=URL.createObjectURL(new Blob([bytes],{type:'model/gltf-binary'}));
+      try{
+        const container=await BABYLON.SceneLoader.LoadAssetContainerAsync('',url,scene,undefined,'.glb');
+        if(container.meshes.some(mesh=>mesh.getTotalVertices?.()>0))return {key,container,source:'reality'};
+        container.dispose();
+      }finally{URL.revokeObjectURL(url);}
+    }
+  }catch(error){console.warn('Original GLB failed:',key,error);}
   const response=await fetch(base+key+'.glb.b64',{credentials:'same-origin'});
   if(!response.ok)throw Error(key+' art request failed: '+response.status);
   const bytes=decodeGenesisGlb64(await response.text());
