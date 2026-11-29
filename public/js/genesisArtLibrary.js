@@ -39,6 +39,7 @@ export async function loadGenesisArtLibrary(scene){
  const base='/assets/genesis/models/';
  const results=await Promise.allSettled(GENESIS_MODEL_KEYS.map(async key=>{
   const realityUrl=GENESIS_REALITY_MODEL_BASE+key+'.glb';
+  try {
   const realityResponse=await fetch(realityUrl,{credentials:'same-origin'}).catch(()=>null);
   if(realityResponse?.ok){
     const buffer=await realityResponse.arrayBuffer();
@@ -53,6 +54,9 @@ export async function loadGenesisArtLibrary(scene){
         }finally{URL.revokeObjectURL(blobUrl);}
       }
     }
+  }
+  } catch(error) {
+    console.warn('Genesis reality asset failed; using bundled fallback:',key,error);
   }
   const response=await fetch(base+key+'.glb.b64',{credentials:'same-origin'});
   if(!response.ok)throw Error(key+' art request failed: '+response.status);
