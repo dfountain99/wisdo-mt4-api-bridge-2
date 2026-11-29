@@ -95,6 +95,23 @@ export function terrainHeight(x,z){
     const elevation=biome.base+biome.relief*(highland?ridges:broad*.6)+biome.rough*detail;
     ground+=weights[biome.id]*elevation;
   }
+  // Broad mountain massifs with domain-warped ridges and erosion-like gullies.
+  // Keep the shared height contract identical on server and client.
+  const warpX=(valueNoise(x/320,z/320,401)-.5)*130;
+  const warpZ=(valueNoise(x/320,z/320,402)-.5)*130;
+  const nx=x+warpX,nz=z+warpZ;
+  const ridge=1-Math.abs(valueNoise(nx/210,nz/210,403)*2-1);
+  const ridge2=1-Math.abs(valueNoise(nx/76,nz/76,404)*2-1);
+  const gully=Math.pow(1-Math.abs(valueNoise(nx/115,nz/115,405)*2-1),5);
+  const massif=(weights.titan+weights.aether);
+  const mountain=Math.pow(Math.max(0,(massif-.32)/.68),1.6);
+  const relief=mountain*(30+95*ridge*ridge+20*ridge2-18*gully);
+  // Avoid altering the starting area and preserve flatter landmark approaches.
+  let protectedFactor=1;
+  for(const p of [...WAYSTONES,...LANDMARKS]){
+    protectedFactor=Math.min(protectedFactor,smooth(clamp((Math.hypot(x-p.x,z-p.z)-24)/85,0,1)));
+  }
+  ground+=relief*protectedFactor;
   // Preserve the existing starter grove and its nearby resource nodes.
   const dist=Math.hypot(x,z),spawnFactor=smooth(clamp((dist-7)/100,0,1));
   return Math.round(ground*spawnFactor*100)/100;

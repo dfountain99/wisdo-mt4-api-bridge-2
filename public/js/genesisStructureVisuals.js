@@ -42,6 +42,16 @@ export function drawGenesisStructure(scene,root,s,mats,{mobile=false}={}){
    for(const sign of [-1,1])
      box('pitched-shingle-roof',sign*.98,3.58,0,2.38,.22,5.2,'roof',
        {z:sign*.49});
+   if(!mobile){
+     for(const sign of [-1,1])for(let i=0;i<9;i++){
+       const z=-2.3+i*.57;
+       box('roof-shingle-course',sign*.98,3.71,z,2.38,.055,.53,'roof',{z:sign*.49});
+     }
+     for(let i=0;i<6;i++){
+       const y=.65+i*.37;
+       box('rear-siding-seam',0,y,-1.98,3.70,.025,.025,'dark');
+     }
+   }
    box('ridge',0,4.16,0,.28,.16,5.1,'wood');
    for(let i=0;i<3;i++)rock(-.7+i*.7,.15,2.65,1.0,.2,.55);
    box('stone-chimney',1.35,4.02,-.9,.65,2.1,.72,'rock');

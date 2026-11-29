@@ -43,6 +43,19 @@ export function genesisTerrainSurfaceColor(x,z){
  const detail=valueNoise(x/14,z/14,137);
  const broad=valueNoise(x/52,z/52,41);
  const shade=.84+detail*.24+broad*.12;
+ const h=terrainHeight(x,z);
+ const slope=Math.hypot((terrainHeight(x+2,z)-terrainHeight(x-2,z))/4,
+   (terrainHeight(x,z+2)-terrainHeight(x,z-2))/4);
+ const alpine=Math.max(0,Math.min(1,(h-30)/22));
+ const exposed=Math.max(0,Math.min(1,(slope-.24)/.65));
+ const rockMix=Math.max(alpine*.45,exposed*.8);
+ const strata=valueNoise(x/7+h/11,z/24,311);
+ const rock=[.46+strata*.14,.43+strata*.13,.40+strata*.12];
+ const snowMix=Math.max(0,Math.min(1,(h-44)/16))*(1-exposed*.8);
+ for(let i=0;i<3;i++){
+   base[i]=base[i]*(1-rockMix)+rock[i]*rockMix;
+   base[i]=base[i]*(1-snowMix)+[.88,.91,.94][i]*snowMix;
+ }
  return base.map((channel,i)=>i===3?channel:
    Math.max(.025,Math.min(1,channel*shade+(i===1?.014:0))));
 }
@@ -103,11 +116,21 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
    const texture=photoSurfaces?.getForBiome(biomeId);
    if(!texture)return terrainMat;
    if(photoMaterials.has(biomeId))return photoMaterials.get(biomeId);
-   const m=new BABYLON.StandardMaterial('photo-ground-'+biomeId,scene);
-   m.diffuseColor=new BABYLON.Color3(1,1,1);
-   m.diffuseTexture=texture;
-   m.specularColor=new BABYLON.Color3(.035,.04,.05);
-   m.specularPower=18;
+   // Use PBR on capable desktop quality modes; retain the existing mobile path.
+   const pbr=!mobile&&graphics.mode==='cinematic'&&typeof BABYLON.PBRMaterial==='function';
+   const m=pbr?new BABYLON.PBRMaterial('photo-ground-'+biomeId,scene):
+     new BABYLON.StandardMaterial('photo-ground-'+biomeId,scene);
+   if(pbr){
+     m.albedoColor=new BABYLON.Color3(1,1,1);
+     m.albedoTexture=texture;
+     m.metallic=0;
+     m.roughness=({forest:.94,marsh:.78,titan:.92,neon:.86,crystal:.84,aether:.9})[biomeId]??.9;
+   }else{
+     m.diffuseColor=new BABYLON.Color3(1,1,1);
+     m.diffuseTexture=texture;
+     m.specularColor=new BABYLON.Color3(.035,.04,.05);
+     m.specularPower=18;
+   }
    m.backFaceCulling=false;
    m.bumpTexture=graphics.mode==='cinematic'?microBump(biomeId):null;
    photoMaterials.set(biomeId,m);
@@ -118,7 +141,78 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
  const snow=mat('aether-stone','#9eabd9',{glow:.09});
  const metal=mat('neon-metal','#3c627b');
  const lava=mat('titan-molten','#f77b43',{glow:.5});
- const water=mat('marsh-water','#267d87',{glow:.1,alpha:.75});
+ const water=mat('marsh-water','#315d60',{alpha:.88});
+ // Seamless procedural ripple normals: one shared 128px texture, no reflection render pass.
+ const waterRipple=new BABYLON.DynamicTexture('genesis-water-ripples',{width:128,height:128},scene,true);
+ const rippleCtx=waterRipple.getContext(),ripplePixels=rippleCtx.createImageData(128,128);
+ for(let j=0;j<128;j++)for(let i=0;i<128;i++){
+   const u=i/128*Math.PI*2,v=j/128*Math.PI*2;
+   const dx=.22*Math.cos(3*u+2*v)+.12*Math.cos(7*u-3*v);
+   const dy=.19*Math.cos(3*u+2*v)-.10*Math.cos(7*u-3*v);
+   const len=Math.hypot(dx,dy,1),k=(j*128+i)*4;
+   ripplePixels.data[k]=Math.round(127.5*(1+dx/len));
+   ripplePixels.data[k+1]=Math.round(127.5*(1+dy/len));
+   ripplePixels.data[k+2]=Math.round(127.5*(1+1/len));
+   ripplePixels.data[k+3]=255;
+ }
+ rippleCtx.putImageData(ripplePixels,0,0);waterRipple.update();
+ waterRipple.gammaSpace=false;
+ waterRipple.wrapU=BABYLON.Texture.WRAP_ADDRESSMODE;
+ waterRipple.wrapV=BABYLON.Texture.WRAP_ADDRESSMODE;
+ waterRipple.uScale=8;waterRipple.vScale=8;
+ waterRipple.level=.45;
+ water.bumpTexture=waterRipple;
+ water.specularColor=new BABYLON.Color3(.45,.52,.55);
+ water.specularPower=96;
+ const rippleObserver=scene.onBeforeRenderObservable.add(()=>{
+   if(graphics.mode==='performance')return;
+   const dt=Math.min(.1,scene.getEngine().getDeltaTime()/1000);
+   waterRipple.uOffset=(waterRipple.uOffset+dt*.018)%1;
+   waterRipple.vOffset=(waterRipple.vOffset+dt*.011)%1;
+ });
+ // Decorative coastal extension only: all existing playable coordinates,
+ // terrain heights, resource IDs and multiplayer rules remain unchanged.
+ const coastRoot=new BABYLON.TransformNode('genesis-coastal-horizon',scene);
+ const ocean=mat('genesis-ocean','#245d70',{alpha:.96});
+ ocean.bumpTexture=waterRipple;
+ ocean.specularColor=new BABYLON.Color3(.5,.58,.65);
+ ocean.specularPower=96;
+ const shoreMat=mat('genesis-coastal-rock','#877d69');
+ shoreMat.diffuseTexture=groundTex;
+ const perimeter=[];
+ const edgeSteps=Math.ceil(WORLD_LIMIT*2/40);
+ for(let side=0;side<4;side++)for(let step=0;step<edgeSteps;step++){
+   const v=-WORLD_LIMIT+2*WORLD_LIMIT*step/edgeSteps;
+   perimeter.push(side===0?[v,-WORLD_LIMIT]:side===1?[WORLD_LIMIT,v]:
+     side===2?[-v,WORLD_LIMIT]:[-WORLD_LIMIT,-v]);
+ }
+ function coastalRing(name,rows,material){
+   const positions=[],uvs=[],indices=[],normals=[],n=perimeter.length;
+   for(const row of rows)for(const [x,z] of perimeter){
+     const scale=1+row.offset/WORLD_LIMIT;
+     const xx=x*scale,zz=z*scale;
+     positions.push(xx,row.height(x,z),zz);
+     uvs.push(xx/18,zz/18);
+   }
+   for(let row=0;row<rows.length-1;row++)for(let i=0;i<n;i++){
+     const a=row*n+i,b=row*n+(i+1)%n;
+     indices.push(a,a+n,b,b,a+n,b+n);
+   }
+   BABYLON.VertexData.ComputeNormals(positions,indices,normals);
+   const mesh=new BABYLON.Mesh(name,scene),vd=new BABYLON.VertexData();
+   vd.positions=positions;vd.indices=indices;vd.normals=normals;vd.uvs=uvs;
+   vd.applyToMesh(mesh);mesh.parent=coastRoot;mesh.material=material;
+   mesh.isPickable=false;mesh.receiveShadows=true;mesh.freezeWorldMatrix();
+ }
+ coastalRing('genesis-coastal-slope',[
+   {offset:0,height:(x,z)=>terrainHeight(x,z)},
+   {offset:40,height:(x,z)=>Math.max(-1.7,terrainHeight(x,z)*.42)},
+   {offset:100,height:()=>-4},
+ ],shoreMat);
+ coastalRing('genesis-ocean-horizon',[
+   {offset:0,height:()=>-2.5},
+   {offset:560,height:()=>-2.5},
+ ],ocean);
  const glass=mat('neon-glass','#6be9f6',{glow:.55});
  const flowers=mat('glow-flora','#62f6b6',{glow:.38});
  function leafMaterial(biome){
@@ -194,6 +288,14 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
      if(LANDMARKS.some(w=>Math.hypot(w.x-x,w.z-z)<18))continue;
      const y=terrainHeight(x,z),variation=.75+rng(cx,cz,i,12)*.85;
      const style=biomeAt(x,z).id;
+     if(['forest','marsh','aether'].includes(style)){
+       const slope=Math.hypot((terrainHeight(x+2,z)-terrainHeight(x-2,z))/4,
+         (terrainHeight(x,z+2)-terrainHeight(x,z-2))/4);
+       if(y>48||slope>.65){
+         groundRocks.push(matrix(x,y+.25,z,variation,.7*variation,variation,rng(cx,cz,i,7)*6.28));
+         continue;
+       }
+     }
      // Place genuine textured glTF mesh instances when the CC0 art pack is loaded.
      // Original procedural shapes remain available in case assets fail to load.
      if(artLibrary&&['forest','marsh','aether'].includes(style)){
@@ -252,6 +354,8 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
      const y=terrainHeight(x,z),style=biomeAt(x,z).id;
      const height=.18+rng(cx,cz,i,214)*.65;
      if(['forest','marsh','aether'].includes(style)){
+       if(y>48||Math.hypot((terrainHeight(x+2,z)-terrainHeight(x-2,z))/4,
+         (terrainHeight(x,z+2)-terrainHeight(x,z-2))/4)>.65)continue;
        for(let blade=0;blade<2;blade++){
          grasses.push(matrix(x+(blade?-.18:.18),y+height*.48,z+(blade?.1:-.1),
            .13,height,.13,rng(cx,cz,i,231+blade)*Math.PI*2));
@@ -281,13 +385,31 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
      addThin(m,leafTips);
    }
    if(grasses.length){
-     const m=BABYLON.MeshBuilder.CreateCylinder('ground-cover-'+key,
-       {height:1,diameterTop:0,diameterBottom:1,tessellation:3},scene);
+     // Shared curved leaf ribbons, instanced using the existing chunk budget.
+     const m=new BABYLON.Mesh('ground-cover-'+key,scene);
+     const positions=[],indices=[],normals=[],uvs=[];
+     for(let blade=0;blade<5;blade++){
+       const angle=blade*2.399963,dx=Math.cos(angle),dz=Math.sin(angle);
+       const sideX=-dz,sideZ=dx,base=positions.length/3;
+       for(let j=0;j<=4;j++){
+         const t=j/4,width=.19*(1-t)+.012;
+         const bend=.65*t*t;
+         for(const side of [-1,1]){
+           positions.push(dx*bend+sideX*width*side,t-.5,dz*bend+sideZ*width*side);
+           uvs.push((side+1)/2,t);
+         }
+         if(j<4){const a=base+j*2;indices.push(a,a+2,a+1,a+1,a+2,a+3);}
+       }
+     }
+     BABYLON.VertexData.ComputeNormals(positions,indices,normals);
+     const vd=new BABYLON.VertexData();
+     vd.positions=positions;vd.indices=indices;vd.normals=normals;vd.uvs=uvs;vd.applyToMesh(m);
      m.parent=root;
      m.material=mat('ground-cover-'+biome.id,({
        forest:'#54a36a',marsh:'#65aa83',aether:'#91a6da',
        neon:'#59aabd',titan:'#b98a65',crystal:'#5db9ab'
      })[biome.id]||'#55a675');
+     m.material.backFaceCulling=false;
      addThin(m,grasses);
    }
    if(blossoms.length){
@@ -295,8 +417,20 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
      m.parent=root;m.material=flowers;addThin(m,blossoms);
    }
    if(groundRocks.length){
-     const m=BABYLON.MeshBuilder.CreateCylinder('rocks-'+key,
-       {height:1,diameterTop:.5,diameterBottom:1.2,tessellation:6},scene);
+     const m=BABYLON.MeshBuilder.CreateIcoSphere('rocks-'+key,{radius:.65,subdivisions:2,flat:false},scene);
+     const positions=m.getVerticesData(BABYLON.VertexBuffer.PositionKind);
+     const normals=[];
+     for(let i=0;i<positions.length;i+=3){
+       const x=positions[i],y=positions[i+1],z=positions[i+2];
+       const variation=.78+.44*valueNoise(x*5+y*3,z*5+y*2,719);
+       positions[i]=x*variation;
+       positions[i+1]=y*variation*.86;
+       positions[i+2]=z*variation;
+     }
+     BABYLON.VertexData.ComputeNormals(positions,m.getIndices(),normals);
+     m.setVerticesData(BABYLON.VertexBuffer.PositionKind,positions);
+     m.setVerticesData(BABYLON.VertexBuffer.NormalKind,normals);
+     m.refreshBoundingInfo();
      m.parent=root;m.material=stone;addThin(m,groundRocks);
    }
    if(sparkles.length){
@@ -393,9 +527,10 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
    const next=genesisGraphicsPreset(mode,mobile);
    if(graphics.mode===next.mode)return graphics;
    graphics=next;
-   refreshPhotoBumps();
    for(const root of active.values())root.dispose(false,false);
    active.clear();previousCell=null;
+   for(const m of photoMaterials.values())m.dispose(false,false);
+   photoMaterials.clear();
    return graphics;
  }
  function setArtLibrary(library){
@@ -440,6 +575,9 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
    photoMaterials.clear();
    for(const texture of microBumps.values())texture.dispose();
    microBumps.clear();
+   coastRoot.dispose(false,false);
+   scene.onBeforeRenderObservable.remove(rippleObserver);
+   waterRipple.dispose();
    terrainMat.dispose();groundTex.dispose();
    for(const m of materialCache.values())m.dispose(false,false);
    artLibrary?.dispose();photoSurfaces?.dispose();

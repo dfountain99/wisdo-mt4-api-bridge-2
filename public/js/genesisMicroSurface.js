@@ -35,6 +35,7 @@ export function genesisCreateMicroBump(scene,biome){
  texture.wrapU=BABYLON.Texture.WRAP_ADDRESSMODE;
  texture.wrapV=BABYLON.Texture.WRAP_ADDRESSMODE;
  texture.anisotropicFilteringLevel=2;
+ texture.gammaSpace=false;
  texture.level=.28;
  return texture;
 }

@@ -238,6 +238,20 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     mesh.parent=parent;mesh.material=mat;mesh.position.set(x,height/2,z);mesh.isPickable=false;return mesh;
   }
   function rootAt(name,x,z){const root=new BABYLON.TransformNode(name,scene);root.position.set(x,terrainHeight(x,z),z);return root;}
+  // Irregular resource geometry is cosmetic; resource IDs and rewards are unchanged.
+  function mineralRock(parent,name,size,mat,x,y,z){
+    const mesh=BABYLON.MeshBuilder.CreateIcoSphere(name,{radius:.5,subdivisions:2,flat:false},scene);
+    const p=mesh.getVerticesData(BABYLON.VertexBuffer.PositionKind),n=[];
+    for(let i=0;i<p.length;i+=3){
+      const factor=1+.17*Math.sin(p[i]*13+p[i+1]*9+p[i+2]*7);
+      for(let j=0;j<3;j++)p[i+j]*=factor;
+    }
+    BABYLON.VertexData.ComputeNormals(p,mesh.getIndices(),n);
+    mesh.setVerticesData(BABYLON.VertexBuffer.PositionKind,p);
+    mesh.setVerticesData(BABYLON.VertexBuffer.NormalKind,n);
+    mesh.parent=parent;mesh.position.set(x,y,z);mesh.scaling.set(...size);
+    mesh.material=mat;mesh.isPickable=false;return mesh;
+  }
   function drawResource(node){
     const p=rootAt('resource:'+node.id,node.x,node.z);
     if(node.type==='wood'||node.type==='moonleaf'){
@@ -256,12 +270,12 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
         ball(p,'canopy2',[1.8,1.4,2.1],mats.leavesLight,.7,4.05,.2);
       }
     }else if(node.type==='stone'||node.type==='obsidian'){
-      ball(p,'stone',[2.35,1.55,1.9],node.type==='obsidian'?mats.obsidian:mats.rock,0,.78,0);
-      ball(p,'stone-detail',[.65,.4,.65],mats.rockLight,.5,1.43,.3);
+      mineralRock(p,'stone',[2.35,1.55,1.9],node.type==='obsidian'?mats.obsidian:mats.rock,0,.78,0);
+      mineralRock(p,'stone-detail',[.65,.4,.65],mats.rockLight,.5,1.43,.3);
     }else if(node.type==='iron'||node.type==='circuit'){
-      ball(p,'ore-rock',[2.05,1.3,2.1],mats.rock,0,.65,0);
+      mineralRock(p,'ore-rock',[2.05,1.3,2.1],mats.rock,0,.65,0);
       for(const [x,z] of [[-.55,.3],[.4,.4],[.1,-.5]]){
-        ball(p,'iron-ore',[.6,.65,.5],node.type==='circuit'?mats.circuit:mats.iron,x,.95,z);
+        mineralRock(p,'iron-ore',[.6,.65,.5],node.type==='circuit'?mats.circuit:mats.iron,x,.95,z);
       }
     }else{
       for(const [x,z,h] of [[0,0,2.3],[.6,.4,1.4],[-.5,-.3,1.2]]){
@@ -347,7 +361,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     block(root,'remote-visor',[.62,.2,.12],mats.eye,0,2.47,.36);
     for(const x of [-.59,.59])block(root,'remote-arm',[.24,1.05,.32],mats.armor,x,1.34,0);
     for(const x of [-.23,.23])block(root,'remote-leg',[.32,.78,.4],mats.dark,x,.40,0);
-    return {root,x:other.x,z:other.z};
+    return {root,x:other.x,z:other.z,animation:attachExplorerAvatar(loadedArt,root)};
   }
   function syncNearbyPlayers(snapshot){
     if(!Array.isArray(snapshot?.players))return;
@@ -361,34 +375,52 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       remote.x=other.x;remote.z=other.z;
     }
     for(const [id,remote] of remotePlayers){
-      if(!visible.has(id)){remote.root.dispose(false,false);remotePlayers.delete(id);}
+      if(!visible.has(id)){disposeRemoteExplorer(remote);remotePlayers.delete(id);}
     }
     if($('online-count'))$('online-count').textContent=
       Number(snapshot.online||0)+' / '+Number(snapshot.capacity||100)+' explorers online';
   }
-  function upgradePlayerAvatar(assets){
-    if(!player||!assets.has('explorer')||playerAnimation)return false;
-    const oldMeshes=player.getChildMeshes(false);
-    const instance=assets.spawn('explorer',player,0,0,0,{scale:1.55,rotation:Math.PI});
-    if(!instance)return false;
-    oldMeshes.forEach(mesh=>mesh.setEnabled(false));
-    const clips=instance.animationGroups||[];
-    const pick=name=>clips.find(g=>g.name===name)||null;
-    playerAnimation={idle:pick('Idle'),walk:pick('Walking_A'),run:pick('Running_A'),current:null};
-    if(playerAnimation.idle){
-      playerAnimation.current=playerAnimation.idle;
-      playerAnimation.idle.start(true,1,playerAnimation.idle.from,playerAnimation.idle.to);
+  function attachExplorerAvatar(assets,root){
+    if(!root||!assets?.has('explorer'))return null;
+    const oldMeshes=root.getChildMeshes(false);
+    let instance;
+    try{
+      instance=assets.spawn('explorer',root,0,0,0,{scale:1.55,rotation:Math.PI});
+      if(!instance)return null;
+      const clips=instance.animationGroups||[];
+      const pick=(pattern)=>clips.find(g=>pattern.test(g.name))||null;
+      const animation={idle:pick(/idle|stand/i),walk:pick(/walk/i),
+        run:pick(/run|jog|sprint/i),current:null,clips};
+      for(const clip of clips)clip.stop();
+      oldMeshes.forEach(mesh=>mesh.setEnabled(false));
+      animateExplorer(animation,0);
+      return animation;
+    }catch(error){
+      for(const clip of instance?.animationGroups||[])clip.dispose();
+      instance?.root?.dispose(false,false);
+      oldMeshes.forEach(mesh=>mesh.setEnabled(true));
+      console.warn('Genesis explorer fallback retained:',error);
+      return null;
     }
-    return true;
   }
-  function updatePlayerAnimation(movement){
-    if(!playerAnimation)return;
-    const target=movement>.8?(playerAnimation.run||playerAnimation.walk):
-      movement>.04?playerAnimation.walk:playerAnimation.idle;
-    if(!target||target===playerAnimation.current)return;
-    playerAnimation.current?.stop();
-    playerAnimation.current=target;
-    target.start(true,movement>.8?1.0:1.0,target.from,target.to);
+  function animateExplorer(animation,movement){
+    if(!animation)return;
+    const target=movement>.8?(animation.run||animation.walk||animation.idle):
+      movement>.04?(animation.walk||animation.run||animation.idle):animation.idle;
+    if(target===animation.current)return;
+    animation.current?.stop();
+    animation.current=target;
+    if(target)target.start(true,1,target.from,target.to);
+  }
+  function upgradePlayerAvatar(assets){
+    if(playerAnimation)return false;
+    playerAnimation=attachExplorerAvatar(assets,player);
+    return Boolean(playerAnimation);
+  }
+  function updatePlayerAnimation(movement){animateExplorer(playerAnimation,movement);}
+  function disposeRemoteExplorer(remote){
+    for(const clip of remote.animation?.clips||[])clip.dispose();
+    remote.root.dispose(false,false);
   }
   function makePrism(){
     prism=rootAt('prism',game.position.x-2,game.position.z-2);
@@ -469,6 +501,8 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       if(genesisSceneDisposed(scene)){library.dispose();return;}
       if(terrainSystem?.setArtLibrary(library)){
         loadedArt=library;
+        for(const remote of remotePlayers.values())if(!remote.animation)
+          remote.animation=attachExplorerAvatar(library,remote.root);
         terrainSystem.update(player?.position.x??game.position.x,
           player?.position.z??game.position.z,{force:true});
         // Collectible wood deposits used the legacy sphere trees even after
@@ -585,11 +619,22 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     if(!scene||!game)return;
     const dark=game.world.timeOfDay==='Night'||game.world.timeOfDay==='Dusk';
     const rainy=String(game.world.weather||'').toLowerCase().includes('rain');
-    lighting.intensity=dark?.57:rainy?.92:1.07;
+    const dusk=game.world.timeOfDay==='Dusk';
+    const dawn=game.world.timeOfDay==='Dawn';
+    const twilight=dusk||dawn;
+    lighting.intensity=twilight?.68:dark?.40:rainy?.78:.96;
+    lighting.diffuse=new BABYLON.Color3(...(dark&&!dusk?[.65,.76,1]:rainy?[.78,.85,.93]:[.92,.96,1]));
     lighting.groundColor=dark
       ?new BABYLON.Color3(.15,.19,.29):new BABYLON.Color3(.22,.29,.24);
-    if(sunLight)sunLight.intensity=dark?.22:rainy?.48:.76;
-    const biome=biomeAt(player?.position.x||game.position.x,player?.position.z||game.position.z).id;
+    if(sunLight){
+      sunLight.intensity=twilight?.54:dark?.12:rainy?.32:.92;
+      sunLight.diffuse=new BABYLON.Color3(...(twilight?[1,.64,.38]:dark?[.56,.70,1]:rainy?[.80,.85,.92]:[1,.95,.85]));
+      sunLight.direction.set(-.5,twilight?-.30:dark?-.65:-1,.55);
+    }
+    const mobile=matchMedia('(max-width:950px)').matches;
+    scene.fogStart=rainy?48:95;
+    scene.fogEnd=rainy?(mobile?185:245):(mobile?340:490);
+    const biome=biomeAt(player?.position.x??game.position.x,player?.position.z??game.position.z).id;
     const sky={
       forest:[.11,.30,.32],neon:[.055,.095,.20],titan:[.29,.16,.12],
       aether:[.19,.24,.38],crystal:[.10,.25,.32],marsh:[.09,.24,.23],
@@ -609,7 +654,9 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       (dark?'#070c24':bright[0])+' 0%,'+(dark?'#28405b':bright[1])+' 70%,'+
       (dark?'#263e4e':'#325d55')+' 100%)';
     scene.clearColor=new BABYLON.Color4(0,0,0,0);
-    scene.fogColor=new BABYLON.Color3(...sky.map(x=>x*(dark?.50:1)));
+    const horizon=dark?[.12,.19,.28]:rainy?[.40,.46,.49]:[.48,.62,.68];
+    const fogBlend=rainy?.82:.72;
+    scene.fogColor=new BABYLON.Color3(...sky.map((x,i)=>x*(1-fogBlend)+horizon[i]*fogBlend));
   }
   function syncCompanion(){
     const id=game?.creatureCompanion;
@@ -720,7 +767,9 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       const blend=Math.min(1,dt*4);
       remote.root.position.x+=dx*blend;remote.root.position.z+=dz*blend;
       remote.root.position.y=terrainHeight(remote.root.position.x,remote.root.position.z);
-      if(Math.hypot(dx,dz)>.02)remote.root.rotation.y=Math.atan2(dx,dz);
+      const distance=Math.hypot(dx,dz);
+      animateExplorer(remote.animation,Math.min(1,distance*.8));
+      if(distance>.02)remote.root.rotation.y=Math.atan2(dx,dz);
     }
     camera.target.set(player.position.x,player.position.y+1.9,player.position.z);
     // Only regenerate when crossing an 80m terrain-chunk boundary.
@@ -1054,7 +1103,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       const result=await api('/api/genesis/travel',body);
       game=result.snapshot;
       if(previousIsland!==game.island?.id){
-        for(const remote of remotePlayers.values())remote.root.dispose(false,false);
+        for(const remote of remotePlayers.values())disposeRemoteExplorer(remote);
         remotePlayers.clear();
       }
       player.position.x=game.position.x;player.position.z=game.position.z;
