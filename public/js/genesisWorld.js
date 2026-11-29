@@ -1,5 +1,5 @@
-import { createGenesisTerrain } from './genesisTerrain.js?v=12';
-import { loadGenesisArtLibrary } from './genesisArtLibrary.js?v=16';
+import { createGenesisTerrain } from './genesisTerrain.js?v=13';
+import { loadGenesisArtLibrary } from './genesisArtLibrary.js?v=17';
 import { loadGenesisPhotoSurfaces,genesisSceneDisposed }
   from './genesisPhotoSurfaces.js?v=6';
 import { buildGenesisHybrid } from './genesisCreatureVisuals.js?v=7';
