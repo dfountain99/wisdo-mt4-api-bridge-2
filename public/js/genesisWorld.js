@@ -347,7 +347,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     block(root,'remote-visor',[.62,.2,.12],mats.eye,0,2.47,.36);
     for(const x of [-.59,.59])block(root,'remote-arm',[.24,1.05,.32],mats.armor,x,1.34,0);
     for(const x of [-.23,.23])block(root,'remote-leg',[.32,.78,.4],mats.dark,x,.40,0);
-    return {root,x:other.x,z:other.z};
+    return {root,x:other.x,z:other.z,animation:attachExplorerAvatar(loadedArt,root)};
   }
   function syncNearbyPlayers(snapshot){
     if(!Array.isArray(snapshot?.players))return;
@@ -361,34 +361,52 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       remote.x=other.x;remote.z=other.z;
     }
     for(const [id,remote] of remotePlayers){
-      if(!visible.has(id)){remote.root.dispose(false,false);remotePlayers.delete(id);}
+      if(!visible.has(id)){disposeRemoteExplorer(remote);remotePlayers.delete(id);}
     }
     if($('online-count'))$('online-count').textContent=
       Number(snapshot.online||0)+' / '+Number(snapshot.capacity||100)+' explorers online';
   }
-  function upgradePlayerAvatar(assets){
-    if(!player||!assets.has('explorer')||playerAnimation)return false;
-    const oldMeshes=player.getChildMeshes(false);
-    const instance=assets.spawn('explorer',player,0,0,0,{scale:1.55,rotation:Math.PI});
-    if(!instance)return false;
-    oldMeshes.forEach(mesh=>mesh.setEnabled(false));
-    const clips=instance.animationGroups||[];
-    const pick=name=>clips.find(g=>g.name===name)||null;
-    playerAnimation={idle:pick('Idle'),walk:pick('Walking_A'),run:pick('Running_A'),current:null};
-    if(playerAnimation.idle){
-      playerAnimation.current=playerAnimation.idle;
-      playerAnimation.idle.start(true,1,playerAnimation.idle.from,playerAnimation.idle.to);
+  function attachExplorerAvatar(assets,root){
+    if(!root||!assets?.has('explorer'))return null;
+    const oldMeshes=root.getChildMeshes(false);
+    let instance;
+    try{
+      instance=assets.spawn('explorer',root,0,0,0,{scale:1.55,rotation:Math.PI});
+      if(!instance)return null;
+      const clips=instance.animationGroups||[];
+      const pick=(pattern)=>clips.find(g=>pattern.test(g.name))||null;
+      const animation={idle:pick(/idle|stand/i),walk:pick(/walk/i),
+        run:pick(/run|jog|sprint/i),current:null,clips};
+      for(const clip of clips)clip.stop();
+      oldMeshes.forEach(mesh=>mesh.setEnabled(false));
+      animateExplorer(animation,0);
+      return animation;
+    }catch(error){
+      for(const clip of instance?.animationGroups||[])clip.dispose();
+      instance?.root?.dispose(false,false);
+      oldMeshes.forEach(mesh=>mesh.setEnabled(true));
+      console.warn('Genesis explorer fallback retained:',error);
+      return null;
     }
-    return true;
   }
-  function updatePlayerAnimation(movement){
-    if(!playerAnimation)return;
-    const target=movement>.8?(playerAnimation.run||playerAnimation.walk):
-      movement>.04?playerAnimation.walk:playerAnimation.idle;
-    if(!target||target===playerAnimation.current)return;
-    playerAnimation.current?.stop();
-    playerAnimation.current=target;
-    target.start(true,movement>.8?1.0:1.0,target.from,target.to);
+  function animateExplorer(animation,movement){
+    if(!animation)return;
+    const target=movement>.8?(animation.run||animation.walk||animation.idle):
+      movement>.04?(animation.walk||animation.run||animation.idle):animation.idle;
+    if(target===animation.current)return;
+    animation.current?.stop();
+    animation.current=target;
+    if(target)target.start(true,1,target.from,target.to);
+  }
+  function upgradePlayerAvatar(assets){
+    if(playerAnimation)return false;
+    playerAnimation=attachExplorerAvatar(assets,player);
+    return Boolean(playerAnimation);
+  }
+  function updatePlayerAnimation(movement){animateExplorer(playerAnimation,movement);}
+  function disposeRemoteExplorer(remote){
+    for(const clip of remote.animation?.clips||[])clip.dispose();
+    remote.root.dispose(false,false);
   }
   function makePrism(){
     prism=rootAt('prism',game.position.x-2,game.position.z-2);
@@ -469,6 +487,8 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       if(genesisSceneDisposed(scene)){library.dispose();return;}
       if(terrainSystem?.setArtLibrary(library)){
         loadedArt=library;
+        for(const remote of remotePlayers.values())if(!remote.animation)
+          remote.animation=attachExplorerAvatar(library,remote.root);
         terrainSystem.update(player?.position.x??game.position.x,
           player?.position.z??game.position.z,{force:true});
         // Collectible wood deposits used the legacy sphere trees even after
@@ -733,7 +753,9 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       const blend=Math.min(1,dt*4);
       remote.root.position.x+=dx*blend;remote.root.position.z+=dz*blend;
       remote.root.position.y=terrainHeight(remote.root.position.x,remote.root.position.z);
-      if(Math.hypot(dx,dz)>.02)remote.root.rotation.y=Math.atan2(dx,dz);
+      const distance=Math.hypot(dx,dz);
+      animateExplorer(remote.animation,Math.min(1,distance*.8));
+      if(distance>.02)remote.root.rotation.y=Math.atan2(dx,dz);
     }
     camera.target.set(player.position.x,player.position.y+1.9,player.position.z);
     // Only regenerate when crossing an 80m terrain-chunk boundary.
@@ -1067,7 +1089,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       const result=await api('/api/genesis/travel',body);
       game=result.snapshot;
       if(previousIsland!==game.island?.id){
-        for(const remote of remotePlayers.values())remote.root.dispose(false,false);
+        for(const remote of remotePlayers.values())disposeRemoteExplorer(remote);
         remotePlayers.clear();
       }
       player.position.x=game.position.x;player.position.z=game.position.z;
