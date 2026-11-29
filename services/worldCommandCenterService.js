@@ -246,7 +246,7 @@ export class WorldCommandCenterService {
       confirmationToken: token,
       clientCommandId,
       action,
-      label: action==='SET_EA_SCHEDULE'?'Apply '+(scheduleClock==='EASTERN'?'Eastern-time':'broker-time')+' weekly entry schedule':definition.label,
+      label: rc2?(action==='SET_STOP_ATR'?'DEMO · Tighten existing stops once':'DEMO · Trim selected add-ons only'):action==='SET_EA_SCHEDULE'?'Apply '+(scheduleClock==='EASTERN'?'Eastern-time':'broker-time')+' weekly entry schedule':definition.label,
       schedule: action==='SET_EA_SCHEDULE'?{clock:scheduleClock,masks:weeklyMasks,symbol:proposal.symbol,magicNumber:proposal.magicNumber}:null,
       safetyLevel: definition.level,
       scope: definition.scope,
