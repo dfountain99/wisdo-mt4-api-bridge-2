@@ -1,0 +1,5 @@
+# Hightower 6.10 Receiver RC2 — demo contract
+
+Manager version 6101 is deliberately limited to two operations: 15 (one-time tighten an existing stop), 17 (partial close of explicitly identified add-ons only). It is not equivalent to manager versions 1, 12 or 13. No persistent runtime override, stop widening, entry bypass, schedule, recovery, or ladder operation is permitted. Requires an explicit Reporter demo flag, exact selected symbol/magic lane, 1–12 eligible ticket IDs, a fresh heartbeat, and hold confirmation. The original 6.10 inputs remain unchanged in the separately supplied source candidate; the installed live EA is not modified.
+
+Before a live release, compile the exact MQ4 in MetaEditor, use a separate demo terminal, validate matching Reporter/includes, compare original behavior with receiver disarmed, and verify actual before/after broker outcomes. A mailbox delivery or EA ack alone is not proof of execution. Do not remove the demo restriction to force compatibility. The server changes in this branch support the demo contract only; they do not deploy a terminal binary.
