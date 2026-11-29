@@ -22,8 +22,9 @@ export function genesisWildlifePose(echo,nowMs,playerPosition=null,weather='Clea
    ((echo.x-playerPosition.x)/nearby)*.26:0;
  const directionZ=alert&&nearby>.001?
    ((echo.z-playerPosition.z)/nearby)*.26:0;
- const dx=Math.max(-1.65,Math.min(1.65,x+directionX));
- const dz=Math.max(-1.65,Math.min(1.65,z+directionZ));
+ const rawX=x+directionX,rawZ=z+directionZ;
+ const factor=Math.min(1,1.65/Math.max(.001,Math.hypot(rawX,rawZ)))*(storm?.5:1);
+ const dx=rawX*factor,dz=rawZ*factor;
  const wake=Math.sin(nowMs/470+phase);
  const flap=isFlying?Math.sin(nowMs/(storm?200:370)+phase):0;
  const mood=trust>=2?'friendly':alert?'wary':storm?'sheltering':
