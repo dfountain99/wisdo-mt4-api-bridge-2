@@ -14,7 +14,7 @@ import {genesisWildlifePose} from './genesisWildlifeBehavior.js?v=7';
 import {applyGenesisWoodDetail} from './genesisMaterialDetail.js?v=7';
 import {
  genesisInputSettings,genesisStickInput,genesisLookDelta,genesisOrbitClamp,genesisGamepadFrame
-} from './genesisInputController.js?v=8';
+} from './genesisInputController.js?v=9';
 import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,nearestWaystone } from './genesisWorldMap.js';
 /* WISDO Genesis v2 streaming open-world browser renderer: third-person Babylon world, no fake resources.
    All harvesting, crafting, construction and morph changes are validated by the server. */
@@ -639,7 +639,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     let preferred='balanced';
     try{preferred=localStorage.getItem('wisdo:genesis:graphics')||preferred;}catch{}
     applyGraphicsMode(preferred,{save:false});
-    camera=new BABYLON.ArcRotateCamera('thirdperson',-Math.PI/2,1.14,16,
+    camera=new BABYLON.ArcRotateCamera('thirdperson',-Math.PI/2,1.14,7,
       new BABYLON.Vector3(player.position.x,1.5,player.position.z),scene);
     camera.lowerRadiusLimit=4;camera.upperRadiusLimit=18;camera.lowerBetaLimit=.38;camera.upperBetaLimit=1.48;
     camera.wheelDeltaPercentage=.018;camera.panningSensibility=0;
@@ -774,7 +774,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     saveCameraSettings();
   }
   function saveCameraSettings(){
-    try{localStorage.setItem('wisdo:genesis:input-v8',JSON.stringify(inputSettings));}catch{}
+    try{localStorage.setItem('wisdo:genesis:input-v9',JSON.stringify(inputSettings));}catch{}
   }
   function tick(){
     if(!ready||!engine||!scene)return;
@@ -807,7 +807,6 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     const mag=Math.hypot(lateral,forward);
     if(mag>.04){
       lateral/=Math.max(1,mag);forward/=Math.max(1,mag);
-      const f=cameraForward();
     }
     const f=cameraForward();
     const speed=game.speed*(held.has('shift')?1:.68);
@@ -1191,7 +1190,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     const fieldKit=$('field-kit'),toggle=$('field-toggle');
     try{
       inputSettings=genesisInputSettings(
-        JSON.parse(localStorage.getItem('wisdo:genesis:input-v8')||'{}'));
+        JSON.parse(localStorage.getItem('wisdo:genesis:input-v9')||'{}'));
     }catch{inputSettings=genesisInputSettings();}
     $('look-sensitivity').value=String(inputSettings.sensitivity);
     $('look-invert-y').checked=inputSettings.invertY;
@@ -1208,6 +1207,17 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     $('camera-center').addEventListener('click',centerCamera);
     $('camera-zoom-in').addEventListener('click',()=>changeZoom(-2));
     $('camera-zoom-out').addEventListener('click',()=>changeZoom(2));
+    const canvas=$('renderCanvas');
+    canvas.addEventListener('dblclick',()=>{
+      if(!matchMedia('(pointer:fine)').matches||document.pointerLockElement===canvas)return;
+      try{Promise.resolve(canvas.requestPointerLock?.()).catch(()=>{});}catch{}
+    });
+    document.addEventListener('mousemove',event=>{
+      if(document.pointerLockElement===canvas)aimCamera(event.movementX,event.movementY);
+    });
+    document.addEventListener('pointerlockchange',()=>{
+      if(document.pointerLockElement!==canvas){held.clear();jumpRequested=false;}
+    });
     const look=$('look-pad');
     let previous={x:0,y:0};
     look.addEventListener('pointerdown',event=>{
