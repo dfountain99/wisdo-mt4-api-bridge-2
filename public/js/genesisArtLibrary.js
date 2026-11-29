@@ -39,8 +39,9 @@ export async function loadGenesisArtLibrary(scene){
  const base='/assets/genesis/models/';
  const results=await Promise.allSettled(GENESIS_MODEL_KEYS.map(async key=>{
   const realityUrl=GENESIS_REALITY_MODEL_BASE+key+'.glb';
+  const assetRevision='?v=vegetation-pbr-3';
   try {
-  const realityResponse=await fetch(realityUrl,{credentials:'same-origin'}).catch(()=>null);
+  const realityResponse=await fetch(realityUrl+assetRevision,{credentials:'same-origin'}).catch(()=>null);
   if(realityResponse?.ok){
     const buffer=await realityResponse.arrayBuffer();
     if(buffer.byteLength>20){
@@ -59,7 +60,7 @@ export async function loadGenesisArtLibrary(scene){
     console.warn('Genesis reality asset failed; using bundled fallback:',key,error);
   }
   try {
-    const encoded=await fetch(realityUrl+'.b64',{credentials:'same-origin'});
+    const encoded=await fetch(realityUrl+'.b64'+assetRevision,{credentials:'same-origin'});
     if(encoded.ok){
       const bytes=decodeGenesisGlb64(await encoded.text());
       const url=URL.createObjectURL(new Blob([bytes],{type:'model/gltf-binary'}));
