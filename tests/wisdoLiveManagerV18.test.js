@@ -45,7 +45,7 @@ test('V18 UI uses code-verified Guardian and a confirmed versioned schedule edit
   assert.match(runtime,/data-mode="sentinel"/);
   assert.match(runtime,/createWisdoWeeklyScheduleEditor/);
   assert.match(runtime,/capability\('SET_EA_SCHEDULE'\)/);
-  assert.match(runtime,/button\.disabled=!cap\?\.available/);
+  assert.match(runtime,/button\.disabled=cap\?\.available!==true/);
   assert.match(runtime,/REPORTER ONLY/);
   assert.match(schedule,/DRAFT ONLY/);
   assert.match(schedule,/pointerdown/);
@@ -95,7 +95,7 @@ test('V19 flat Rewire EA can receive verified website schedule without any open 
 
 test('V19 Live Manager exposes account-scoped diagnostics instead of silently dead buttons',async()=>{
  const source=await fs.readFile(new URL('../public/app/world/command/command-center-runtime.js',import.meta.url),'utf8');
- assert.match(source,/WHY ARE MY CONTROLS NOT WORKING/);
+ assert.match(source,/Receiver readiness &amp; compatibility/);
  assert.match(source,/lmReceiverDiagnostics/);
  assert.match(source,/managerOpsVersion/);
  assert.match(source,/RewireAllowLiveManager=true/);
