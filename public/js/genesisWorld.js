@@ -941,18 +941,20 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
   function getNearest(){
     const pos=player.position;
     const w=game.wreck;
-    if(w&&game.island?.isHome!==false&&!w.restored&&Math.hypot(w.x-pos.x,w.z-pos.z)<=7)return {kind:'wreck',item:w};
+    const wreckDistance=w?Math.hypot(w.x-pos.x,w.z-pos.z):Infinity;
+    if(w&&game.island?.isHome!==false&&!w.salvaged&&wreckDistance<=7)return {kind:'wreck',item:w};
     const resource=game.resources.filter(n=>n.ready).map(n=>({...n,d:Math.hypot(n.x-pos.x,n.z-pos.z)}))
       .filter(n=>n.d<5).sort((a,b)=>a.d-b.d)[0];
     const echo=game.echoes.map(e=>({...e,d:Math.hypot(e.x-pos.x,e.z-pos.z)}))
       .filter(e=>e.d<6).sort((a,b)=>a.d-b.d)[0];
+    if(w&&game.island?.isHome!==false&&w.salvaged&&!w.restored&&wreckDistance<=7&&Object.entries(w.repair||{}).every(([k,v])=>(game.inventory[k]||0)>=v)&&wreckDistance<Math.min(resource?.d??Infinity,echo?.d??Infinity))return {kind:'wreck',item:w};
     if(echo&&(!resource||echo.d<resource.d))return {kind:'echo',item:echo};
     if(resource)return {kind:'resource',item:resource};
     return null;
   }
   function showNearest(){
     const near=getNearest();
-    if(!near){$('nearest').textContent='Move near resources';$('interact').textContent='Explore';$('interact').disabled=true;return;}
+    if(!near){$('nearest').textContent=game.wreck?.salvaged&&!game.wreck?.restored?'Gather aircraft repair materials · explore nearby resources':'Move near resources';$('interact').textContent='Explore';$('interact').disabled=true;return;}
     $('interact').disabled=false;
     if(near.kind==='wreck'){
       $('nearest').textContent=near.item.label;
@@ -1371,6 +1373,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     });
     window.addEventListener('keyup',e=>held.delete(e.key.toLowerCase()));
     window.addEventListener('blur',()=>{
+      motion={vx:0,vz:0,height:motion.height,vy:motion.vy};jumpRequested=false;
       held.clear();joystick.x=0;joystick.y=0;joystick.active=false;
       $('joystick-knob').style.transform='translate(0,0)';
     });
