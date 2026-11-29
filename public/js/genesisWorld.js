@@ -1,3 +1,4 @@
+import { genesisMotion,genesisTurn } from './genesisMotion.js?v=1';
 import { createGenesisTerrain } from './genesisTerrain.js?v=13';
 import { loadGenesisArtLibrary } from './genesisArtLibrary.js?v=18';
 import { loadGenesisPhotoSurfaces,genesisSceneDisposed }
@@ -24,6 +25,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
   const clean=(s)=>String(s||'').replace(/_/g,' ');
   let game=null,scene=null,engine=null,camera=null,player=null,prism=null,lighting=null,sunLight=null,terrainSystem=null,shadowGenerator=null;
   let loadedArt=null;
+  let motion={vx:0,vz:0,height:0,vy:0},jumpRequested=false,wreckRoot=null,wreckSignature='';
   // Low-poly remote avatars use a separate render budget from wildlife.
   const remotePlayers=new Map();
   let nearbyPromise=null,lastNearbyAt=0;
@@ -604,7 +606,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     applyGraphicsMode(preferred,{save:false});
     camera=new BABYLON.ArcRotateCamera('thirdperson',-Math.PI/2,1.14,16,
       new BABYLON.Vector3(player.position.x,1.5,player.position.z),scene);
-    camera.lowerRadiusLimit=8;camera.upperRadiusLimit=28;camera.lowerBetaLimit=.38;camera.upperBetaLimit=1.48;
+    camera.lowerRadiusLimit=4;camera.upperRadiusLimit=18;camera.lowerBetaLimit=.38;camera.upperBetaLimit=1.48;
     camera.wheelDeltaPercentage=.018;camera.panningSensibility=0;
     camera.attachControl(canvas,true);
     if(matchMedia('(max-width:950px)').matches){
@@ -767,18 +769,22 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     let forward=(held.has('w')||held.has('arrowup')?1:0)-
       (held.has('s')||held.has('arrowdown')?1:0)-stick.y-controller.movement.y;
     const mag=Math.hypot(lateral,forward);
-    updatePlayerAnimation(mag);
     if(mag>.04){
       lateral/=Math.max(1,mag);forward/=Math.max(1,mag);
       const f=cameraForward();
-      const dx=(f.x*forward+f.z*lateral)*game.speed*dt;
-      const dz=(f.z*forward-f.x*lateral)*game.speed*dt;
-      player.position.x=Math.max(-WORLD_LIMIT+5,Math.min(WORLD_LIMIT-5,player.position.x+dx));
-      player.position.z=Math.max(-WORLD_LIMIT+5,Math.min(WORLD_LIMIT-5,player.position.z+dz));
-      player.rotation.y=Math.atan2(dx,dz);
-      if(now-lastMoveAt>260)sendPosition().catch(()=>{});
     }
-    player.position.y=terrainHeight(player.position.x,player.position.z);
+    const f=cameraForward();
+    const speed=game.speed*(held.has('shift')?1:.68);
+    const grounded=terrainHeight(player.position.x,player.position.z);
+    motion=genesisMotion(motion,{x:f.x*forward+f.z*lateral,z:f.z*forward-f.x*lateral,speed,dt,jump:jumpRequested,ground:grounded});
+    jumpRequested=false;
+    const dx=motion.dx,dz=motion.dz;
+    player.position.x=Math.max(-WORLD_LIMIT+5,Math.min(WORLD_LIMIT-5,player.position.x+dx));
+    player.position.z=Math.max(-WORLD_LIMIT+5,Math.min(WORLD_LIMIT-5,player.position.z+dz));
+    player.position.y=terrainHeight(player.position.x,player.position.z)+motion.height;
+    if(Math.hypot(motion.vx,motion.vz)>.08)player.rotation.y=genesisTurn(player.rotation.y,Math.atan2(motion.vx,motion.vz),dt);
+    updatePlayerAnimation(Math.min(1,Math.hypot(motion.vx,motion.vz)/Math.max(1,game.speed)));
+    if(now-lastMoveAt>180&&(Math.hypot(dx,dz)>.0001||Math.hypot(player.position.x-(lastConfirmedPosition?.x??0),player.position.z-(lastConfirmedPosition?.z??0))>.05))sendPosition().catch(()=>{});
     for(const remote of remotePlayers.values()){
       const dx=remote.x-remote.root.position.x,dz=remote.z-remote.root.position.z;
       const blend=Math.min(1,dt*4);
@@ -788,7 +794,10 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       animateExplorer(remote.animation,Math.min(1,distance*.8));
       if(distance>.02)remote.root.rotation.y=Math.atan2(dx,dz);
     }
-    camera.target.set(player.position.x,player.position.y+1.9,player.position.z);
+    const cameraBlend=1-Math.exp(-12*dt);
+    camera.target.x+=(player.position.x-camera.target.x)*cameraBlend;
+    camera.target.y+=(player.position.y+1.55-camera.target.y)*cameraBlend;
+    camera.target.z+=(player.position.z-camera.target.z)*cameraBlend;
     // Only regenerate when crossing an 80m terrain-chunk boundary.
     if(terrainSystem?.update(player.position.x,player.position.z)){
       lastRefreshAt=now;
@@ -885,6 +894,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       }catch(error){
         if(error.position&&Number.isFinite(error.position.x)&&Number.isFinite(error.position.z)){
           player.position.x=error.position.x;player.position.z=error.position.z;
+          motion={vx:0,vz:0,height:0,vy:0};
           lastConfirmedPosition={...error.position};
           if(++movementWarnings===1)announce('Movement synchronized with server.',true);
         }
@@ -1123,6 +1133,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
         for(const remote of remotePlayers.values())disposeRemoteExplorer(remote);
         remotePlayers.clear();
       }
+      motion={vx:0,vz:0,height:0,vy:0};
       player.position.x=game.position.x;player.position.z=game.position.z;
       player.position.y=terrainHeight(player.position.x,player.position.z);
       prism.position.x=player.position.x-2;prism.position.z=player.position.z-2;
@@ -1299,6 +1310,8 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       if(['w','a','s','d','arrowup','arrowleft','arrowright','arrowdown'].includes(key)){
         held.add(key);e.preventDefault();
       }
+      if(key==='shift'){held.add(key);e.preventDefault();}
+      if(key===' '&&!e.repeat){e.preventDefault();jumpRequested=true;}
       if(key==='e'&&!e.repeat){e.preventDefault();interact();}
       if(key==='b'&&!e.repeat){e.preventDefault();document.querySelector('[data-tab="build"]').click();}
       if(key==='m'&&!e.repeat){e.preventDefault();$('map-open').click();}
