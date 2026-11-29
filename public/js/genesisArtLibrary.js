@@ -8,6 +8,7 @@
  * Source: Quaternius Stylized Nature MegaKit (CC0), see docs/GENESIS_ART_ASSETS.md.
  */
 export const GENESIS_MODEL_KEYS=Object.freeze(['tree1','tree2','tree3','bush','explorer']);
+export const GENESIS_ECOSYSTEM_KEYS=Object.freeze(['fern','fallen_log','moss_rock','roots','mushrooms','wildflowers','cliff','cave_arch','ore_vein','waterfall_rocks','wolf','stag','reptile','eagle']);
 // Prefer optimized, licensed high-fidelity GLBs when present; retain CC0 fallback.
 // Asset licensing/provenance must be documented before shipping replacements.
 export const GENESIS_REALITY_MODEL_BASE='/assets/genesis/reality/';
@@ -37,10 +38,12 @@ export async function loadGenesisArtLibrary(scene){
  if(!globalThis.BABYLON?.SceneLoader?.LoadAssetContainerAsync)
    throw Error('Babylon glTF loader is unavailable.');
  const base='/assets/genesis/models/';
- const results=await Promise.allSettled(GENESIS_MODEL_KEYS.map(async key=>{
+ const allKeys=[...GENESIS_MODEL_KEYS,...GENESIS_ECOSYSTEM_KEYS];
+ const results=await Promise.allSettled(allKeys.map(async key=>{
   const realityUrl=GENESIS_REALITY_MODEL_BASE+key+'.glb';
+  const assetRevision='?v=wildlife-6';
   try {
-  const realityResponse=await fetch(realityUrl,{credentials:'same-origin'}).catch(()=>null);
+  const realityResponse=await fetch(realityUrl+assetRevision,{credentials:'same-origin'}).catch(()=>null);
   if(realityResponse?.ok){
     const buffer=await realityResponse.arrayBuffer();
     if(buffer.byteLength>20){
@@ -59,7 +62,7 @@ export async function loadGenesisArtLibrary(scene){
     console.warn('Genesis reality asset failed; using bundled fallback:',key,error);
   }
   try {
-    const encoded=await fetch(realityUrl+'.b64',{credentials:'same-origin'});
+    const encoded=await fetch(realityUrl+'.b64'+assetRevision,{credentials:'same-origin'});
     if(encoded.ok){
       const bytes=decodeGenesisGlb64(await encoded.text());
       const url=URL.createObjectURL(new Blob([bytes],{type:'model/gltf-binary'}));
@@ -70,6 +73,7 @@ export async function loadGenesisArtLibrary(scene){
       }finally{URL.revokeObjectURL(url);}
     }
   }catch(error){console.warn('Original GLB failed:',key,error);}
+  if(GENESIS_ECOSYSTEM_KEYS.includes(key))throw Error('Optional ecosystem model unavailable: '+key);
   const response=await fetch(base+key+'.glb.b64',{credentials:'same-origin'});
   if(!response.ok)throw Error(key+' art request failed: '+response.status);
   const bytes=decodeGenesisGlb64(await response.text());
@@ -88,7 +92,7 @@ export async function loadGenesisArtLibrary(scene){
     containers.set(item.value.key,item.value.container);
     sources[item.value.key]=item.value.source;
   }
-  else failures.push(GENESIS_MODEL_KEYS[i]+': '+String(item.reason?.message||item.reason));
+  else failures.push(allKeys[i]+': '+String(item.reason?.message||item.reason));
  });
  if(!['tree1','tree2','tree3'].some(key=>containers.has(key))){
   for(const container of containers.values())container.dispose();

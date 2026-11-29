@@ -345,6 +345,8 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
    // Small-scale understory adds visual depth without extra independent draw calls.
    // Decorative objects are deterministic and never participate in resource rewards.
    const groundDetails=graphics.decorations;
+   let ecosystemCount=0;
+   const ecosystemBudget=graphics.mode==='performance'?0:mobile?3:graphics.mode==='cinematic'?12:6;
    for(let i=0;i<groundDetails;i++){
      const x=cx*CHUNK_SIZE+3+rng(cx,cz,i,180)*(CHUNK_SIZE-6);
      const z=cz*CHUNK_SIZE+3+rng(cx,cz,i,202)*(CHUNK_SIZE-6);
@@ -353,9 +355,23 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
      if(LANDMARKS.some(w=>Math.hypot(w.x-x,w.z-z)<14))continue;
      const y=terrainHeight(x,z),style=biomeAt(x,z).id;
      const height=.18+rng(cx,cz,i,214)*.65;
+     if((style==='titan'||style==='aether')&&artLibrary&&ecosystemCount<Math.min(3,ecosystemBudget)&&i%29===0){
+       const kind=i%2===0?'cliff':'ore_vein';
+       if(artLibrary.place(kind,root,x,y,z,{scale:.85+rng(cx,cz,i,254)*.7,
+          rotation:rng(cx,cz,i,255)*Math.PI*2})){ecosystemCount++;continue;}
+     }
      if(['forest','marsh','aether'].includes(style)){
        if(y>48||Math.hypot((terrainHeight(x+2,z)-terrainHeight(x-2,z))/4,
          (terrainHeight(x,z+2)-terrainHeight(x,z-2))/4)>.65)continue;
+       if(style==='forest'&&artLibrary&&ecosystemCount<ecosystemBudget&&i%11===0){
+         const keys=['fern','moss_rock','roots','fallen_log','mushrooms','wildflowers'];
+         const kind=keys[Math.floor(rng(cx,cz,i,251)*keys.length)];
+         if(artLibrary.place(kind,root,x,y,z,{scale:.7+rng(cx,cz,i,252)*.65,
+             rotation:rng(cx,cz,i,253)*Math.PI*2})){
+           ecosystemCount++;
+           continue;
+         }
+       }
        for(let blade=0;blade<2;blade++){
          grasses.push(matrix(x+(blade?-.18:.18),y+height*.48,z+(blade?.1:-.1),
            .13,height,.13,rng(cx,cz,i,231+blade)*Math.PI*2));
@@ -481,7 +497,8 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
        addOrb(root,'sky-light',bx,alt+10,bz,2.4,2.4,2.4,glass);
      }
    }else if(entry?.kind==='waterfall'){
-     addBox(root,'waterfall-cliff',0,12,0,32,25,16,stone);
+     if(!artLibrary?.place('waterfall_rocks',root,0,0,0,{scale:5}))
+       addBox(root,'waterfall-cliff',0,12,0,32,25,16,stone);
      const cascade=mat('fall-water','#4dc7ea',{glow:.3,alpha:.7});
      addBox(root,'cascade',0,12,8.8,12,24,.5,cascade);
      addCylinder(root,'pond',0,.1,12,.35,35,water,{segments:22});
@@ -490,8 +507,9 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
        addCylinder(root,'crystal-door',side*6,7,0,14,3,stone);
        addOrb(root,'cavern-light',side*6,15,0,3,3,3,glass);
      }
-     addBox(root,'cave-entrance',0,6,0,15,12,2,stone);
-     addBox(root,'cave-darkness',0,5,1.1,9,9,.3,mat('cave-mouth','#0b1427'));
+     if(!artLibrary?.place('cave_arch',root,0,0,0,{scale:3.2}))
+       addBox(root,'cave-entrance',0,6,0,15,12,2,stone);
+     addBox(root,'cave-darkness',0,4.5,-2.8,8,8,.3,mat('cave-mouth','#0b1427'));
    }else {
      for(let i=0;i<7;i++){
        const angle=i*Math.PI*2/7;
@@ -537,6 +555,11 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
    if(!library||!library.available?.some(name=>name.startsWith('tree')))return false;
    if(artLibrary===library)return true;
    artLibrary=library;
+   // Landmarks were built before async art arrived; refresh their render roots.
+   for(const root of special.values())root.dispose(false,false);
+   special.clear();
+   for(const entry of WAYSTONES)landmark(entry.x,entry.z);
+   for(const entry of LANDMARKS)landmark(entry.x,entry.z);
    // Recreate only the local scenery chunks; gameplay objects/save data live elsewhere.
    for(const root of active.values())root.dispose(false,false);
    active.clear();

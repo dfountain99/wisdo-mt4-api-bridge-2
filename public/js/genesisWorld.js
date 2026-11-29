@@ -1,5 +1,5 @@
-import { createGenesisTerrain } from './genesisTerrain.js?v=11';
-import { loadGenesisArtLibrary } from './genesisArtLibrary.js?v=14';
+import { createGenesisTerrain } from './genesisTerrain.js?v=13';
+import { loadGenesisArtLibrary } from './genesisArtLibrary.js?v=18';
 import { loadGenesisPhotoSurfaces,genesisSceneDisposed }
   from './genesisPhotoSurfaces.js?v=6';
 import { buildGenesisHybrid } from './genesisCreatureVisuals.js?v=7';
@@ -289,7 +289,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     if(echoMeshes.has(e.id))return;
     const p=rootAt('wild-echo:'+e.id,e.x,e.z);
     if(e.silhouette){
-      const visual=buildGenesisHybrid(scene,p,e,{mobile:matchMedia('(max-width:950px)').matches});
+      const visual=authoredWildlife(p,e)||buildGenesisHybrid(scene,p,e,{mobile:matchMedia('(max-width:950px)').matches});
       if(visual){hybridEchoVisuals.set(e.id,visual);echoMeshes.set(e.id,p);return;}
     }
     const body=material('echo-'+e.id,e.color,true);
@@ -517,7 +517,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
         catch(error){console.warn('Genesis explorer animation unavailable:',error);}
         if(shadowGenerator)for(const mesh of player.getChildMeshes(false))
           if(mesh.getTotalVertices?.()>0&&!mesh.isDisposed())shadowGenerator.addShadowCaster(mesh);
-        const loaded=Object.entries(library.sources).filter(([,source])=>source==='reality').map(([key])=>key);
+        const loaded=['tree1','tree2','tree3','bush','explorer'].filter(key=>library.sources[key]==='reality');
         announce('Original/reality models: '+(loaded.join(', ')||'none')+' ('+loaded.length+'/5). Remaining models use fallback.');
         if(library.failures.length)console.warn('Some Genesis GLB assets failed:',library.failures);
       }else library.dispose();
@@ -659,6 +659,22 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     const fogBlend=rainy?.82:.72;
     scene.fogColor=new BABYLON.Color3(...sky.map((x,i)=>x*(1-fogBlend)+horizon[i]*fogBlend));
   }
+  function authoredWildlife(parent,echo,companion=false){
+    const kind={feline:'wolf',horned:'stag',armored:'reptile',winged:'eagle'}[echo.silhouette];
+    if(!kind||!loadedArt?.has(kind))return null;
+    try{
+      const instance=loadedArt.spawn(kind,parent,0,0,0,{scale:companion?.85:1.25});
+      if(!instance)return null;
+      const groups=instance.animationGroups||[];
+      let current=null;
+      return {root:instance.root,animate(pose){
+        const moving=Math.abs(pose?.tailSway||0)>.25;
+        const name=kind==='eagle'?'Running_A':moving?'Walking_A':'Idle';
+        const next=groups.find(g=>g.name.endsWith(name));
+        if(next&&next!==current){current?.stop();next.start(true);current=next;}
+      },dispose(){groups.forEach(g=>{g.stop();g.dispose();});instance.root.dispose(false,false);}};
+    }catch(error){console.warn('Authored wildlife fallback:',error);return null;}
+  }
   function syncCompanion(){
     const id=game?.creatureCompanion;
     if(petInstance?.id===id)return;
@@ -671,7 +687,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     const echo=game.echoes.find(e=>e.id===id&&e.silhouette);
     if(!echo)return;
     const root=rootAt('tamed-companion:'+id,player.position.x+2,player.position.z-2);
-    const visual=buildGenesisHybrid(scene,root,echo,{
+    const visual=authoredWildlife(root,echo,true)||buildGenesisHybrid(scene,root,echo,{
       companion:true,mobile:matchMedia('(max-width:950px)').matches
     });
     if(visual)petInstance={id,root,visual};
