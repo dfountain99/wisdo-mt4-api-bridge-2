@@ -99,6 +99,7 @@ function markup(){
               <button class="lm-btn" type="button" data-live-action="STOP_NEW_ENTRIES">STOP ENTRIES<span>Manage current trades only</span></button>
               <button class="lm-btn good" type="button" data-live-action="RESUME_NEW_ENTRIES">ALLOW ENTRIES<span>Reopen entry gate</span></button>
               <button class="lm-btn" type="button" data-manager-action="SET_TRAIL_ATR" data-delta="-0.25">TIGHTEN TRAIL<span>−0.25 ATR</span></button>
+              <button class="lm-btn" type="button" data-manager-action="SET_STOP_ATR" data-stop="1.6" id="lmRC2Stop" hidden disabled>TIGHTEN SL ONCE<span>DEMO · 1.6 ATR · never widen</span></button>
               <button class="lm-btn" type="button" data-manager-action="TRIM_CAMPAIGN" data-trim="50">TRIM 50%<span>Current campaign</span></button>
               <button class="lm-btn danger" type="button" data-live-action="CLOSE_CAMPAIGN">CLOSE CAMPAIGN<span>Hold confirmation</span></button>
               <button class="lm-btn danger" type="button" data-live-action="EMERGENCY_STOP">EMERGENCY STOP<span>Hold confirmation</span></button>
@@ -355,6 +356,7 @@ export function startCampaignCommandCenter({initialAccountId=''}={}){
     q('#apPrismState').textContent=prismActive?'PRISM CONTINUOUS · ACTIVE':prismReady?'PRISM RECEIVER · READY':'PRISM RECEIVER NOT VERIFIED';
     q('#apRecoveryNotice').textContent=prismActive?'PRISM reporting active. Recovery Bank reflects realized net results only; core exposure remains at risk.':prismReady?'PRISM receiver ready. Confirm the action through the verified EA command path.':'Awaiting separate PRISM EA telemetry. Drawdown Add will not silently submit a normal campaign order.';
     const drawdown=q('#apDrawdownAdd');drawdown.dataset.prismReady=String(prismReady);drawdown.setAttribute('aria-disabled',String(!prismReady));drawdown.title=prismReady?'Request PRISM addition through verified EA proposal':'PRISM EA receiver not verified; select for diagnostics';
+    const rc2=control?.managerOpsVersion===6101;const stopButton=q('#lmRC2Stop');stopButton.hidden=!rc2;const trimButton=q('[data-trim]');trimButton.querySelector('span').textContent=rc2?'DEMO · add-ons only':'Current campaign';
     const caps=Object.values(commandState.capabilities||{});q('#lmCapabilityCount').textContent=caps.length?caps.filter(c=>c.available===true).length+' / '+caps.length+' advertised ready':'No capabilities reported';
     q('#lmCampaignStatus').textContent=control?.live?(control.paused?'EA LIVE · PAUSED':'EA LIVE'):'CAMPAIGN TELEMETRY STANDBY';
 
@@ -410,7 +412,7 @@ export function startCampaignCommandCenter({initialAccountId=''}={}){
       const age=Number(control?.ageSeconds);
       chk(!!control?.live,'EA campaign heartbeat',control?.live?'Fresh EA heartbeat.':control?'Heartbeat stale or EA receiver disabled (age: '+(Number.isFinite(age)?age+' s':'unknown')+').':'No campaign receiver detected. Compile and attach matching Rewire EA in the Reporter terminal.');
       const version=Number(control?.managerOpsVersion||0);
-      chk(!!control?.live&&version>=1,'Stop / trail / trim receiver',version?'Reported managerOpsVersion = '+version+'.':'No compatible manager version reported. Rewire v6.12 requires the exact account pin and RewireAllowLiveManager=true.');
+      chk(!!control?.live&&version>=1,'Stop / trail / trim receiver',version===6101?'RC2 DEMO · one-time stop and add-on trim only':version?'Reported managerOpsVersion = '+version+'.':'No compatible manager version reported. Rewire v6.12 requires the exact account pin and RewireAllowLiveManager=true.');
       chk(!!control?.live&&[1,2].includes(Number(control?.scheduleVersion)),'Weekly trading schedule','Reported scheduleVersion = '+Number(control?.scheduleVersion||0)+'. RewireEnableWeeklySchedule must be true for Rewire.');
       chk(!!control?.symbol&&Number(control?.magic)>0,'Reporter symbol + MagicNumber',control?.symbol?(control.symbol+' · magic '+(Number(control.magic)||'missing')):'Reporter CampaignControlSymbol/Magic must match one attached EA.');
       const positions=(campaign?.positions||[]).length;
@@ -452,7 +454,7 @@ export function startCampaignCommandCenter({initialAccountId=''}={}){
     q('#apExperience').dataset.link='offline';q('#apExperience').dataset.mood='standby';q('#apExperience').dataset.mode='sentinel';
     q('#apLive').dataset.online='false';q('#apLinkText').textContent='TELEMETRY UNAVAILABLE';
     q('#lmScopeLink').textContent='NOT READY';q('#lmLinkPill').textContent='LINK NOT READY';q('#lmLinkPill').className='lm-link-pill bad';
-    q('#lmCapabilityCount').textContent='Awaiting verified state';
+    q('#lmRC2Stop').hidden=true;q('#lmCapabilityCount').textContent='Awaiting verified state';
     for(const id of ['lmScopeAccount','lmScopeSymbol','lmScopeCampaign','lmFloating','lmPositionsCount','lmCampaignBase','lmTargetEquity','lmStopAtr','lmTrailStart','lmTrailDistance','lmTrailStep','lmDirection','lmSession','lmEntryGate','lmProbability','apCoreFloating','apCorePositions','apCoreMargin','apRecoveryBank','apRecoveryCycles','apRecoveryTrigger','lmReporter','lmTerminal','lmExpert','lmBot'])q('#'+id).textContent='—';
     q('#lmProgressBar').style.width='0%';q('#lmProgressPercent').textContent='—';q('#lmProgressCaption').textContent=message;q('#lmVictoryLine').textContent=message;q('#lmCampaignStatus').textContent='STANDBY';q('#lmRuntimeScope').textContent='UNVERIFIED';q('#lmPositionSummary').textContent='UNVERIFIED';q('#lmPositionRows').innerHTML='<tr><td colspan="8">Waiting for verified account data.</td></tr>';q('#lmCampaigns').textContent='Waiting for account data.';q('#apCharacterMood').textContent='AWAITING CONNECTION';q('#apPrismState').textContent='PRISM RECEIVER NOT VERIFIED';q('#apRecoveryNotice').textContent=message;q('#lmReceiverDiagnostics').textContent=message;q('#lmManagerCapabilityNotice').hidden=false;q('#lmManagerCapabilityNotice').textContent=message;
     timeEngine.setState({},null);weeklyEditor.setState({},null,null);targetTracker.setState({accountId:null,equity:null});powerDock.update({positions:[],live:false,capabilities:{}});setIntent(message,'error');
@@ -501,6 +503,8 @@ export function startCampaignCommandCenter({initialAccountId=''}={}){
       }).join(' · ');
       q('#lmProposalEffect').textContent=action==='SET_EA_SCHEDULE'&&schedule
         ? (schedule.clock==='EASTERN'?'Eastern time (DST automatic)':'Broker time')+' · '+schedule.symbol+' · magic '+schedule.magicNumber+' · '+scheduleSummary+'. Replaces weekly entry hours only; other gates remain active. Nothing sent yet.'
+        : commandState?.campaignControl?.managerOpsVersion===6101&&['SET_STOP_ATR','TRIM_CAMPAIGN'].includes(action)
+        ? 'DEMO only · tickets '+String(next.packet?.tickets||'—')+' · '+(action==='SET_STOP_ATR'?'one-time tightening at '+next.packet?.stopAtr+' ATR; never widen':'trim '+next.packet?.trimPercent+'% of eligible add-ons; core holds excluded')+'. Nothing sent yet.'
         : action==='WIDEN_EXISTING_STOPS'
         ? `Intentional stop widening can increase maximum loss on open positions. Requested stop: ${Number(options.stopAtr).toFixed(2)} ATR.`
         : 'Nothing has been sent yet. Release early to cancel.';
@@ -625,6 +629,7 @@ export function startCampaignCommandCenter({initialAccountId=''}={}){
     const options={};
     if(button.dataset.delta)options.trailDeltaAtr=Number(button.dataset.delta);
     if(button.dataset.trim)options.trimPercent=Number(button.dataset.trim);
+    if(button.dataset.stop)options.stopAtr=Number(button.dataset.stop);
     arm(action,options);
   }));
 
