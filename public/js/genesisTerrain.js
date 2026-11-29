@@ -345,6 +345,8 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
    // Small-scale understory adds visual depth without extra independent draw calls.
    // Decorative objects are deterministic and never participate in resource rewards.
    const groundDetails=graphics.decorations;
+   let ecosystemCount=0;
+   const ecosystemBudget=graphics.mode==='performance'?0:mobile?3:graphics.mode==='cinematic'?12:6;
    for(let i=0;i<groundDetails;i++){
      const x=cx*CHUNK_SIZE+3+rng(cx,cz,i,180)*(CHUNK_SIZE-6);
      const z=cz*CHUNK_SIZE+3+rng(cx,cz,i,202)*(CHUNK_SIZE-6);
@@ -356,6 +358,15 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
      if(['forest','marsh','aether'].includes(style)){
        if(y>48||Math.hypot((terrainHeight(x+2,z)-terrainHeight(x-2,z))/4,
          (terrainHeight(x,z+2)-terrainHeight(x,z-2))/4)>.65)continue;
+       if(style==='forest'&&artLibrary&&ecosystemCount<ecosystemBudget&&i%11===0){
+         const keys=['fern','moss_rock','roots','fallen_log','mushrooms','wildflowers'];
+         const kind=keys[Math.floor(rng(cx,cz,i,251)*keys.length)];
+         if(artLibrary.place(kind,root,x,y,z,{scale:.7+rng(cx,cz,i,252)*.65,
+             rotation:rng(cx,cz,i,253)*Math.PI*2})){
+           ecosystemCount++;
+           continue;
+         }
+       }
        for(let blade=0;blade<2;blade++){
          grasses.push(matrix(x+(blade?-.18:.18),y+height*.48,z+(blade?.1:-.1),
            .13,height,.13,rng(cx,cz,i,231+blade)*Math.PI*2));
