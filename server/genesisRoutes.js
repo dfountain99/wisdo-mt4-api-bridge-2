@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import {GenesisMultiplayerPresence} from './genesisMultiplayer.js';
 import {ensureGenesisIsland,genesisIslandDirectory,isGenesisIslandId} from './genesisIslands.js';
+import { genesisStarterWreck } from '../public/js/genesisWrecks.js';
 import { nearestWaystone,findWaystone } from '../public/js/genesisWorldMap.js';
 import { getSessionUser } from './security.js';
 import { createWisdoPhase1Repository } from '../services/repositories/wisdoPhase1Repository.js';
@@ -66,7 +67,12 @@ export function registerGenesisRoutes(app,{config={}}={}){
           return s;
         },{durable:true});
       }
-      const position=boundPosition(presence.get(key),key,profile.currentIslandId);
+      const existing=presence.get(key);
+      const position=boundPosition(existing,key,profile.currentIslandId);
+      if(!existing&&profile.currentIslandId===profile.homeIslandId){
+        const wreck=genesisStarterWreck(profile.homeIslandId);
+        if(wreck)presence.teleport(key,{x:wreck.x,z:wreck.z+5,islandId:profile.currentIslandId});
+      }
       position.speed=moveSpeed(profile);
       res.json(islandSnapshot(profile,{x:position.x,z:position.z},state));
     }catch(error){cleanError(res,error);}
