@@ -8,7 +8,7 @@
  * Source: Quaternius Stylized Nature MegaKit (CC0), see docs/GENESIS_ART_ASSETS.md.
  */
 export const GENESIS_MODEL_KEYS=Object.freeze(['tree1','tree2','tree3','bush','explorer']);
-export const GENESIS_ECOSYSTEM_KEYS=Object.freeze(['fern','fallen_log','moss_rock','roots','mushrooms','wildflowers']);
+export const GENESIS_ECOSYSTEM_KEYS=Object.freeze(['fern','fallen_log','moss_rock','roots','mushrooms','wildflowers','cliff','cave_arch','ore_vein','waterfall_rocks']);
 // Prefer optimized, licensed high-fidelity GLBs when present; retain CC0 fallback.
 // Asset licensing/provenance must be documented before shipping replacements.
 export const GENESIS_REALITY_MODEL_BASE='/assets/genesis/reality/';
@@ -41,7 +41,7 @@ export async function loadGenesisArtLibrary(scene){
  const allKeys=[...GENESIS_MODEL_KEYS,...GENESIS_ECOSYSTEM_KEYS];
  const results=await Promise.allSettled(allKeys.map(async key=>{
   const realityUrl=GENESIS_REALITY_MODEL_BASE+key+'.glb';
-  const assetRevision='?v=ecosystem-4';
+  const assetRevision='?v=geology-5';
   try {
   const realityResponse=await fetch(realityUrl+assetRevision,{credentials:'same-origin'}).catch(()=>null);
   if(realityResponse?.ok){
