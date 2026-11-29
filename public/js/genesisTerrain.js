@@ -116,11 +116,21 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
    const texture=photoSurfaces?.getForBiome(biomeId);
    if(!texture)return terrainMat;
    if(photoMaterials.has(biomeId))return photoMaterials.get(biomeId);
-   const m=new BABYLON.StandardMaterial('photo-ground-'+biomeId,scene);
-   m.diffuseColor=new BABYLON.Color3(1,1,1);
-   m.diffuseTexture=texture;
-   m.specularColor=new BABYLON.Color3(.035,.04,.05);
-   m.specularPower=18;
+   // Use PBR on capable desktop quality modes; retain the existing mobile path.
+   const pbr=!mobile&&graphics.mode==='cinematic'&&typeof BABYLON.PBRMaterial==='function';
+   const m=pbr?new BABYLON.PBRMaterial('photo-ground-'+biomeId,scene):
+     new BABYLON.StandardMaterial('photo-ground-'+biomeId,scene);
+   if(pbr){
+     m.albedoColor=new BABYLON.Color3(1,1,1);
+     m.albedoTexture=texture;
+     m.metallic=0;
+     m.roughness=({forest:.94,marsh:.78,titan:.92,neon:.86,crystal:.84,aether:.9})[biomeId]??.9;
+   }else{
+     m.diffuseColor=new BABYLON.Color3(1,1,1);
+     m.diffuseTexture=texture;
+     m.specularColor=new BABYLON.Color3(.035,.04,.05);
+     m.specularPower=18;
+   }
    m.backFaceCulling=false;
    m.bumpTexture=graphics.mode==='cinematic'?microBump(biomeId):null;
    photoMaterials.set(biomeId,m);
@@ -473,9 +483,10 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
    const next=genesisGraphicsPreset(mode,mobile);
    if(graphics.mode===next.mode)return graphics;
    graphics=next;
-   refreshPhotoBumps();
    for(const root of active.values())root.dispose(false,false);
    active.clear();previousCell=null;
+   for(const m of photoMaterials.values())m.dispose(false,false);
+   photoMaterials.clear();
    return graphics;
  }
  function setArtLibrary(library){
