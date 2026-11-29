@@ -17,6 +17,7 @@ import {
 } from './genesisEvolutionService.js';
 // WISDO Genesis v2: server-authoritative open world with six explorable biomes.
 // The renderer never awards resources, owns inventory, or approves structures.
+import {ensureSimulation,simulationSnapshot,simulationAction,requireAge,ENGINEERING_RECIPES,ENGINEERING_BUILDINGS} from './genesisSimulationService.js';
 export const GENESIS_VERSION = 'genesis-open-world-v2';
 export const WORLD_LIMIT = MAP_LIMIT;
 export const STAT_KEYS = Object.freeze(['strength','speed','defense','agility','energy','intelligence']);
@@ -44,6 +45,7 @@ export const RESOURCE_NODES = Object.freeze(Object.entries(RESOURCE_LOCATIONS).f
   points.map(([x,z],i)=>Object.freeze({id:type+'-'+(i+1),type,x,z,respawnMs:RESPAWNS[type]})
 )));
 export const RECIPES = Object.freeze({
+  ...ENGINEERING_RECIPES,
   planks:{label:'Saw 4 Planks',requires:{wood:2},grants:{planks:4}},
   pickaxe:{label:'Stone Pickaxe',requires:{wood:3,stone:3},grants:{pickaxe:1}},
   energy_core:{label:'Energy Core',requires:{iron:2,crystal:2},grants:{energy_core:1},needs:'workbench'},
@@ -60,6 +62,7 @@ export const RECIPES = Object.freeze({
   engine_parts:{label:'Rebuild Engine Components',requires:{scrap_metal:2,iron:2},grants:{engine_parts:1},needs:'workbench'},
 });
 export const BUILDINGS = Object.freeze({
+  ...ENGINEERING_BUILDINGS,
   hut:{label:'Starter Hut',cost:{wood:8,stone:4},width:4,height:3},
   workbench:{label:'Workbench',cost:{wood:4,stone:2},width:2,height:1},
   floor:{label:'Wood Floor',cost:{planks:2},width:3,height:.2},
@@ -89,7 +92,7 @@ export const BUILDINGS = Object.freeze({
 const DEFAULT_INVENTORY = Object.freeze({
  wood:0,stone:0,iron:0,crystal:0,circuit:0,obsidian:0,aether_shard:0,moonleaf:0,
  planks:0,pickaxe:0,energy_core:0,rope:0,stone_bricks:0,nails:0,
- scrap_metal:0,engine_parts:0,
+ scrap_metal:0,engine_parts:0,fuel_cell:0,airframe:0,flight_control:0,
  iron_ingot:0,crystal_glass:0,resonance_bait:0,stone_axe:0,reinforced_pickaxe:0,
 });
 export const CHEST_CAPACITY=60;
@@ -136,6 +139,7 @@ export function ensureGenesisProfile(state,userId,now=Date.now()){
  profile.creatureCompanion ||= null;
  profile.wreckRecovery ||= {salvaged:false,restored:false};
  ensureGenesisEvolution(profile);
+ ensureSimulation(profile);
  return profile;
 }
 export function getStats(profile,now=Date.now()){
@@ -185,7 +189,7 @@ export function profileSnapshot(profile,position={x:0,z:0},now=Date.now(),{visib
   }).filter(Boolean),
   creatureCompanion:profile.creatureCompanion||null,
   construction:{modularParts:GENESIS_MODULAR_PARTS,snapSpacing:3},
-  evolution:genesisEvolutionSnapshot(profile),
+  evolution:genesisEvolutionSnapshot(profile),simulation:simulationSnapshot(profile,now),
   resources:[
     ...RESOURCE_NODES.filter(node=>Math.hypot(node.x-position.x,node.z-position.z)<CHUNK_SIZE*1.75),
     ...nearbyGeneratedNodes(position.x,position.z,1),
@@ -210,7 +214,9 @@ function buildablePosition(position,x,z,{snapped=false}={}){
 export function applyGenesisAction(profile,body,position,now=Date.now()){
  const action=String(body?.action||'').slice(0,32);
  let message='';
- if(action==='evolve'){
+ if(['researchAge','prismMode','profession','machineStart','machineCollect'].includes(action)){
+  message=simulationAction(profile,body,position,now,{take,fail,award});
+ }else if(action==='evolve'){
   let purchase;
   try{purchase=buyGenesisEvolution(profile,body.track,body.steps??1);}
   catch(error){throw fail(error.message);}
@@ -266,6 +272,7 @@ export function applyGenesisAction(profile,body,position,now=Date.now()){
   const key=String(body.recipe||'');
   const recipe=lookup(RECIPES,key);
   if(!recipe)throw fail('Unknown crafting recipe.');
+  requireAge(profile,recipe.age,fail);
   if(recipe.needs&&!profile.structures.some(s=>s.kind===recipe.needs))throw fail('Build a '+recipe.needs+' first.');
   if(['pickaxe','stone_axe','reinforced_pickaxe'].includes(key)&&profile.inventory[key])
    throw fail('You already own that tool.');
@@ -277,6 +284,7 @@ export function applyGenesisAction(profile,body,position,now=Date.now()){
   const kind=String(body.kind||'');
   const blueprint=lookup(BUILDINGS,kind);
   if(!blueprint)throw fail('Unknown building blueprint.');
+  requireAge(profile,blueprint.age,fail);
   const settlementLimit=genesisEvolutionSnapshot(profile).settlementLimit;
   if(profile.structures.length>=settlementLimit)throw fail('Your private settlement reached the '+settlementLimit+'-piece limit.');
   if(blueprint.needs&&!profile.structures.some(s=>s.kind===blueprint.needs))throw fail('Build a '+blueprint.needs+' first.');
@@ -299,6 +307,7 @@ export function applyGenesisAction(profile,body,position,now=Date.now()){
   const piece=profile.structures.find(s=>s.id===body.structureId);
   if(!piece)throw fail('Select one of your existing buildings.');
   near(position,piece,6);
+  if(ensureSimulation(profile).machines[piece.id])throw fail('Collect the machine batch before dismantling.');
   if(piece.kind==='storage_chest'&&
      Object.values(profile.storage?.[piece.id]||{}).some(n=>Number(n)>0))
     throw fail('Empty this chest before dismantling it.');
