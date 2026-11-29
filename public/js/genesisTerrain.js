@@ -165,6 +165,7 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
  water.specularColor=new BABYLON.Color3(.45,.52,.55);
  water.specularPower=96;
  const rippleObserver=scene.onBeforeRenderObservable.add(()=>{
+   if(graphics.mode==='performance')return;
    const dt=Math.min(.1,scene.getEngine().getDeltaTime()/1000);
    waterRipple.uOffset=(waterRipple.uOffset+dt*.018)%1;
    waterRipple.vOffset=(waterRipple.vOffset+dt*.011)%1;
