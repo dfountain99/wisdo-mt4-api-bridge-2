@@ -14,7 +14,7 @@ export function buildGenesisHybrid(scene,parent,echo,{companion=false,mobile=fal
  const coat=new B.PBRMaterial('coat-'+echo.id+(companion?'-dna':''),scene);
  coat.albedoColor=color.scale(.52);
  coat.roughness=.68;
- coat.metallic=echo.biome==='neon'||echo.biome==='crystal'?.38:.10;
+ coat.metallic=echo.biome==='neon'||echo.biome==='crystal'?.28:0;
  const shell=new B.PBRMaterial('carapace-'+echo.id+(companion?'-dna':''),scene);
  shell.albedoColor=color.scale(.3);
  shell.metallic=.44;shell.roughness=.43;
@@ -26,7 +26,7 @@ export function buildGenesisHybrid(scene,parent,echo,{companion=false,mobile=fal
  dark.albedoColor=new B.Color3(.045,.085,.125);
  dark.roughness=.76;
  const all=[coat,shell,accent,dark];
- const moving={wings:[],tails:[],cores:[]};
+ const moving={wings:[],tails:[],cores:[],tip:null};
  function ball(name,at,scale,mat=coat,segments=mobile?10:14){
   const m=B.MeshBuilder.CreateSphere(name,{diameter:1,segments},scene);
   m.parent=creatureRoot;m.position.set(...at);m.scaling.set(...scale);
@@ -109,7 +109,7 @@ export function buildGenesisHybrid(scene,parent,echo,{companion=false,mobile=fal
   const z=-1.1-i*.48,y=1.35+Math.sin(i*.7)*.18;
   ball('tail-segment',[0,y,z],[.52-i*.055,.5-i*.055,.87],i%2?coat:shell,10);
  }
- ball('tail-focus',[0,1.36,-3.68],[.42,.42,.52],accent,10);
+ moving.tip=ball('tail-focus',[0,1.36,-3.68],[.42,.42,.52],accent,10);
  // Layered dorsal plates create a strong creature silhouette from behind.
  for(let i=0;i<6;i++){
   const z=.79-i*.36;
@@ -153,8 +153,10 @@ export function buildGenesisHybrid(scene,parent,echo,{companion=false,mobile=fal
      wing.rotation.z=(i%2===0?-1:1)*(.11+(pose.wingFlap||0)*.20);
    });
    moving.tails.forEach((tail,i)=>{
+     tail.position.x=(pose.tailSway||0)*.045*(i+1);
      tail.rotation.y=(pose.tailSway||0)*(.07+.025*i);
    });
+   if(moving.tip)moving.tip.position.x=(pose.tailSway||0)*.27;
    moving.cores.forEach(core=>{
      core.scaling.x=.44+(.5+(pose.pulse||0)*.5)*.08;
      core.scaling.y=.50+(pose.breath||0)*.04;
