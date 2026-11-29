@@ -238,6 +238,20 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     mesh.parent=parent;mesh.material=mat;mesh.position.set(x,height/2,z);mesh.isPickable=false;return mesh;
   }
   function rootAt(name,x,z){const root=new BABYLON.TransformNode(name,scene);root.position.set(x,terrainHeight(x,z),z);return root;}
+  // Irregular resource geometry is cosmetic; resource IDs and rewards are unchanged.
+  function mineralRock(parent,name,size,mat,x,y,z){
+    const mesh=BABYLON.MeshBuilder.CreateIcoSphere(name,{radius:.5,subdivisions:2,flat:false},scene);
+    const p=mesh.getVerticesData(BABYLON.VertexBuffer.PositionKind),n=[];
+    for(let i=0;i<p.length;i+=3){
+      const factor=1+.17*Math.sin(p[i]*13+p[i+1]*9+p[i+2]*7);
+      for(let j=0;j<3;j++)p[i+j]*=factor;
+    }
+    BABYLON.VertexData.ComputeNormals(p,mesh.getIndices(),n);
+    mesh.setVerticesData(BABYLON.VertexBuffer.PositionKind,p);
+    mesh.setVerticesData(BABYLON.VertexBuffer.NormalKind,n);
+    mesh.parent=parent;mesh.position.set(x,y,z);mesh.scaling.set(...size);
+    mesh.material=mat;mesh.isPickable=false;return mesh;
+  }
   function drawResource(node){
     const p=rootAt('resource:'+node.id,node.x,node.z);
     if(node.type==='wood'||node.type==='moonleaf'){
@@ -256,12 +270,12 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
         ball(p,'canopy2',[1.8,1.4,2.1],mats.leavesLight,.7,4.05,.2);
       }
     }else if(node.type==='stone'||node.type==='obsidian'){
-      ball(p,'stone',[2.35,1.55,1.9],node.type==='obsidian'?mats.obsidian:mats.rock,0,.78,0);
-      ball(p,'stone-detail',[.65,.4,.65],mats.rockLight,.5,1.43,.3);
+      mineralRock(p,'stone',[2.35,1.55,1.9],node.type==='obsidian'?mats.obsidian:mats.rock,0,.78,0);
+      mineralRock(p,'stone-detail',[.65,.4,.65],mats.rockLight,.5,1.43,.3);
     }else if(node.type==='iron'||node.type==='circuit'){
-      ball(p,'ore-rock',[2.05,1.3,2.1],mats.rock,0,.65,0);
+      mineralRock(p,'ore-rock',[2.05,1.3,2.1],mats.rock,0,.65,0);
       for(const [x,z] of [[-.55,.3],[.4,.4],[.1,-.5]]){
-        ball(p,'iron-ore',[.6,.65,.5],node.type==='circuit'?mats.circuit:mats.iron,x,.95,z);
+        mineralRock(p,'iron-ore',[.6,.65,.5],node.type==='circuit'?mats.circuit:mats.iron,x,.95,z);
       }
     }else{
       for(const [x,z,h] of [[0,0,2.3],[.6,.4,1.4],[-.5,-.3,1.2]]){
