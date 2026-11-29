@@ -14,6 +14,6 @@ test('PRISM chamber opens read-only academy separately from execution controls',
  assert.ok(link);assert.match(link,/href="\/app\/campaign-academy"/);
  assert.match(link,/target="_blank"/);assert.match(link,/rel="noopener noreferrer"/);
  assert.match(runtime,/id="apDrawdownAdd"/);
- assert.ok(read('public/js/workspace.js').includes('command-center-runtime.js?v=20261129-campaign-academy'));
+ assert.ok(read('public/js/workspace.js').includes('command-center-runtime.js?v=20261129-ascension'));
  assert.ok(read('public/app/world/command/aether-prism-v1.css').includes('.ap-academy-link:focus-visible'));
 });
