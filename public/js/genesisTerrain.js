@@ -300,6 +300,8 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
      const y=terrainHeight(x,z),style=biomeAt(x,z).id;
      const height=.18+rng(cx,cz,i,214)*.65;
      if(['forest','marsh','aether'].includes(style)){
+       if(y>48||Math.hypot((terrainHeight(x+2,z)-terrainHeight(x-2,z))/4,
+         (terrainHeight(x,z+2)-terrainHeight(x,z-2))/4)>.65)continue;
        for(let blade=0;blade<2;blade++){
          grasses.push(matrix(x+(blade?-.18:.18),y+height*.48,z+(blade?.1:-.1),
            .13,height,.13,rng(cx,cz,i,231+blade)*Math.PI*2));
@@ -329,13 +331,31 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
      addThin(m,leafTips);
    }
    if(grasses.length){
-     const m=BABYLON.MeshBuilder.CreateCylinder('ground-cover-'+key,
-       {height:1,diameterTop:0,diameterBottom:1,tessellation:3},scene);
+     // Shared curved leaf ribbons, instanced using the existing chunk budget.
+     const m=new BABYLON.Mesh('ground-cover-'+key,scene);
+     const positions=[],indices=[],normals=[],uvs=[];
+     for(let blade=0;blade<5;blade++){
+       const angle=blade*2.399963,dx=Math.cos(angle),dz=Math.sin(angle);
+       const sideX=-dz,sideZ=dx,base=positions.length/3;
+       for(let j=0;j<=4;j++){
+         const t=j/4,width=.19*(1-t)+.012;
+         const bend=.65*t*t;
+         for(const side of [-1,1]){
+           positions.push(dx*bend+sideX*width*side,t-.5,dz*bend+sideZ*width*side);
+           uvs.push((side+1)/2,t);
+         }
+         if(j<4){const a=base+j*2;indices.push(a,a+2,a+1,a+1,a+2,a+3);}
+       }
+     }
+     BABYLON.VertexData.ComputeNormals(positions,indices,normals);
+     const vd=new BABYLON.VertexData();
+     vd.positions=positions;vd.indices=indices;vd.normals=normals;vd.uvs=uvs;vd.applyToMesh(m);
      m.parent=root;
      m.material=mat('ground-cover-'+biome.id,({
        forest:'#54a36a',marsh:'#65aa83',aether:'#91a6da',
        neon:'#59aabd',titan:'#b98a65',crystal:'#5db9ab'
      })[biome.id]||'#55a675');
+     m.material.backFaceCulling=false;
      addThin(m,grasses);
    }
    if(blossoms.length){
