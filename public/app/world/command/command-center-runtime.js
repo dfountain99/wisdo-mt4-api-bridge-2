@@ -1,4 +1,4 @@
-import { createWorldCommandRuntime } from './command-runtime.js';
+import { createWorldCommandRuntime } from './command-runtime.js?v=20261129-ascension';
 import { createWisdoTimeEngine } from './wisdo-time-engine.js';
 import { createWisdoWeeklyScheduleEditor } from './wisdo-weekly-schedule-editor.js';
 import { mountEaPowerDock } from '../../../js/ea-power-dock.js';
@@ -15,18 +15,18 @@ export const INTENT_OS_CAPABILITIES=Object.freeze([
 ]);
 
 function ensureStyles(){
-  const href='/app/world/command/wisdo-live-manager-v15.css?v=20261021-v23-real-power-dock';
+  const href='/app/world/command/wisdo-live-manager-v15.css?v=20261129-ascension';
   let link=document.querySelector('link[data-wisdo-live-manager-v15]');
   if(!link){link=document.createElement('link');link.rel='stylesheet';link.dataset.wisdoLiveManagerV15='1';document.head.appendChild(link);}
   link.href=href;
   let aether=document.querySelector('link[data-wisdo-aether-prism]');
   if(!aether){aether=document.createElement('link');aether.rel='stylesheet';aether.dataset.wisdoAetherPrism='1';document.head.appendChild(aether);}
-  aether.href='/app/world/command/aether-prism-v1.css?v=20261129-campaign-academy';
+  aether.href='/app/world/command/aether-prism-v1.css?v=20261129-ascension';
 }
 
 function markup(){
   return `<section id="wisdoCommandOverlay" class="wisdo-command-overlay" hidden aria-label="WISDO Live Manager">
-    <div class="lm-shell" data-manager-version="18">
+    <div class="lm-shell lm-ascension" data-manager-version="18">
       <header class="lm-top">
         <div class="lm-brand"><span>CONNECT · COPY · CONTROL</span><strong>WISDO <b>LIVE MANAGER</b></strong></div>
         <div class="lm-scope">
@@ -38,6 +38,7 @@ function markup(){
         <button id="lmClose" class="lm-close" type="button">EXIT</button>
       </header>
 
+      <nav class="lm-section-nav" aria-label="Command Center sections"><a href="#apExperience">PRISM chamber</a><a href="#lmOperations">Operations</a><a href="#lmCampaignProgress">Campaign</a><a href="#lmProtection">Protection</a><a href="#lmWeeklyEditor">Schedule</a><a href="#lmPowerDock">Power dock</a><a href="#lmPositions">Positions</a><a href="#lmAccountPanel">Account & receipts</a><a href="/app/campaign-academy" target="_blank" rel="noopener noreferrer">Academy ↗</a></nav>
       <section class="ap-experience" id="apExperience" data-mode="sentinel" aria-label="WISDO AETHER PRISM living intelligence">
         <header class="ap-head">
           <div><strong>WISDO</strong><span>AETHER PRISM · LIVING COMMAND INTELLIGENCE</span></div>
@@ -51,7 +52,7 @@ function markup(){
             <div class="ap-data-row"><span>Margin level</span><strong id="apCoreMargin">—</strong></div>
           </section>
           <div class="ap-figure" role="img" aria-label="WISDO, a bronze and obsidian holographic intelligence transforming into rainbow crystalline energy">
-            <div class="ap-orbit" aria-hidden="true"></div>
+            <div class="ap-orbit" aria-hidden="true"></div><div class="ap-ascension-halo" aria-hidden="true"></div><div class="ap-ascension-shield" aria-hidden="true"></div><div class="ap-ascension-scan" aria-hidden="true"></div><div class="ap-ascension-platform" aria-hidden="true"></div>
             <img class="ap-character" src="/app/world/command/aether-prism-character-v1.png" alt="" loading="eager" decoding="async">
             <div class="ap-modes" aria-label="Current character form"><span id="apModeSentinel" aria-current="true">SENTINEL</span><span id="apModePrism" aria-current="false">PRISM</span><span id="apModeGuardian" aria-current="false">GUARDIAN</span></div>
           </div>
@@ -72,7 +73,7 @@ function markup(){
 
       <div class="lm-grid">
         <main class="lm-main">
-          <section class="lm-card lm-command-card">
+          <section class="lm-card lm-command-card" id="lmOperations">
             <div class="lm-command-title">
               <div><span class="lm-label">VOICE + TEXT → VERIFIED EA COMMANDS</span><h1>Tell WISDO what to do.</h1><p>Guardian present · authenticated bot controls · every change needs a verifiable terminal receipt.</p></div>
               <span id="lmLinkPill" class="lm-link-pill bad">LINK CHECKING</span>
@@ -91,6 +92,7 @@ function markup(){
               <button class="lm-example" type="button" data-example="intentionally widen my existing stop losses to 2 ATR">WIDEN STOPS</button>
               <button class="lm-example" type="button" data-example="return stops to normal EA management">RETURN TO EA</button>
             </div>
+            <div class="lm-operation-heading"><span>01 / TERMINAL &amp; CAMPAIGN</span><b id="lmCapabilityCount">Waiting for capabilities</b></div>
             <div class="lm-quick">
               <button class="lm-btn" type="button" data-live-action="PAUSE_BOT">PAUSE TERMINAL<span>Block new EA entries</span></button>
               <button class="lm-btn good" type="button" data-live-action="RESUME_BOT">RESUME TERMINAL<span>Other entry gates still apply</span></button>
@@ -103,13 +105,13 @@ function markup(){
             </div>
             <p class="lm-intent warn" id="lmManagerCapabilityNotice" role="status">Checking whether this EA can modify broker stops, trails, and trims.</p>
             <details class="lm-receiver-diagnostics" id="lmReceiverDiagnosticPanel" open>
-              <summary>WHY ARE MY CONTROLS NOT WORKING?</summary>
+              <summary>Receiver readiness &amp; compatibility</summary>
               <div id="lmReceiverDiagnostics" aria-live="polite">Waiting for account telemetry.</div>
             </details>
           </section>
 
-          <section class="lm-card">
-            <div class="lm-card-head"><div><span class="lm-label">CAMPAIGN</span><h2>Live Progress</h2></div><small id="lmCampaignStatus">STANDBY</small></div>
+          <section class="lm-card" id="lmCampaignProgress">
+            <div class="lm-card-head"><div><span class="lm-label">02 / CAMPAIGN</span><h2>Live Progress</h2></div><small id="lmCampaignStatus">STANDBY</small></div>
             <div class="lm-metrics">
               <div class="lm-metric"><small>FLOATING P/L</small><strong id="lmFloating">—</strong></div>
               <div class="lm-metric"><small>POSITIONS</small><strong id="lmPositionsCount">0</strong></div>
@@ -120,8 +122,8 @@ function markup(){
             <div class="lm-victory-line" id="lmVictoryLine" aria-live="polite">Every favorable movement counts only when HIGHTOWER reports it.</div>
           </section>
 
-          <section class="lm-card">
-            <div class="lm-card-head"><div><span class="lm-label">RUNTIME CONTROL</span><h2>Protection & Market Sense</h2></div><small id="lmRuntimeScope">EA INPUTS</small></div>
+          <section class="lm-card" id="lmProtection">
+            <div class="lm-card-head"><div><span class="lm-label">03 / RUNTIME CONTROL</span><h2>Protection & Market Sense</h2></div><small id="lmRuntimeScope">EA INPUTS</small></div>
             <div class="lm-risk-grid">
               <div class="lm-data"><small>STOP ATR</small><b id="lmStopAtr">—</b></div>
               <div class="lm-data"><small>TRAIL START</small><b id="lmTrailStart">—</b></div>
@@ -142,15 +144,15 @@ function markup(){
           <section class="lm-card" id="lmChainControls"><div class="lm-card-head"><div><span class="lm-label">V13 BEHAVIOR CONTROL</span><h2>Sonic Staircase</h2></div><small id="lmChainTruth">RECEIVER CHECK</small></div><p>Current campaign entry triggers a bounded series of waves. Demo verification required. No new EA signal gate.</p><div class="lm-risk-grid"><label>Waves<input id="lmChainWaves" type="number" value="3" min="1" max="4" step="1"></label><label>Trades / wave<input id="lmChainPerWave" type="number" value="2" min="1" max="10" step="1"></label><label>Favorable spacing (broker pips)<input id="lmChainSpacing" type="number" value="5" min="1" max="50" step="0.5"></label></div><div class="lm-quick"><button type="button" data-chain-action="CHAIN_ARM" disabled>ARM CHAIN</button><button type="button" data-chain-action="CHAIN_PAUSE" disabled>PAUSE CHAIN</button><button type="button" data-chain-action="CHAIN_RESUME" disabled>RESUME CHAIN</button><button type="button" data-chain-action="CHAIN_CANCEL" disabled>CANCEL CHAIN</button></div><p id="lmChainProgress">Waiting for verified V13 EA telemetry.</p></section>
           <section id="lmPowerDock"></section>
 
-          <section class="lm-card">
-            <div class="lm-card-head"><div><span class="lm-label">BROKER TRUTH</span><h2>Open Positions</h2></div><small id="lmPositionSummary">NO OPEN POSITIONS</small></div>
+          <section class="lm-card" id="lmPositions">
+            <div class="lm-card-head"><div><span class="lm-label">04 / BROKER TRUTH</span><h2>Open Positions</h2></div><small id="lmPositionSummary">NO OPEN POSITIONS</small></div>
             <div class="lm-table-wrap"><table class="lm-table"><thead><tr><th>TICKET</th><th>SIDE</th><th>LOTS</th><th>ENTRY</th><th>NOW</th><th>SL</th><th>TP</th><th>P/L</th></tr></thead><tbody id="lmPositionRows"><tr><td colspan="8">Waiting for Reporter.</td></tr></tbody></table></div>
           </section>
         </main>
 
         <aside class="lm-side">
-          <section class="lm-card">
-            <div class="lm-card-head"><div><span class="lm-label">BOUND ACCOUNT</span><h3>Account & Campaign</h3></div></div>
+          <section class="lm-card" id="lmAccountPanel">
+            <div class="lm-card-head"><div><span class="lm-label">05 / BOUND ACCOUNT</span><h3>Account & Campaign</h3></div></div>
             <select id="lmAccountSelect" class="lm-account-select" aria-label="Trading account"></select>
             <div id="lmCampaigns" class="lm-campaigns"></div>
           </section>
@@ -330,7 +332,7 @@ export function startCampaignCommandCenter({initialAccountId=''}={}){
     const recentWin=Array.isArray(commandState.victoryEvents)&&commandState.victoryEvents.some(event=>{
       const t=Date.parse(event.closeTime||'');return Number.isFinite(t)&&Date.now()-t>=0&&Date.now()-t<90000&&Number(event.profit)>0;
     });
-    const guardianMood=!receiverReady?'standby':Number.isFinite(equityNow)&&equityNow<=0?'drained':control?.paused?'resting':healthDrawdown>=0.12||marginStress||stressRatio>=0.08?'sick':floating<0?'protecting':recentWin||floating>0?'celebrating':'watching';
+    const guardianMood=!receiverReady?'standby':Number.isFinite(equityNow)&&equityNow<=0?'drained':control?.paused?'resting':healthDrawdown>=0.12||marginStress||stressRatio>=0.08?'sick':floating<0?'protecting':recentWin?'celebrating':'watching';
     // The PRISM contract is intentionally separate from campaign P/L. Never
     // attribute normal campaign gains to recovery or infer EA execution from UI state.
     const prism=control?.prismRecovery||commandState.prismRecovery||null;
@@ -338,8 +340,8 @@ export function startCampaignCommandCenter({initialAccountId=''}={}){
     const prismReady=prismVerified&&capability('PRISM_CONTINUOUS_ADD')?.available===true;
     const prismActive=prismVerified&&prism?.active===true;
     const mode=healthDrawdown>=0.12||marginStress||stressRatio>=0.08?'guardian':prismActive?'prism':'sentinel';
-    const stage=q('#apExperience');stage.dataset.mode=mode;stage.dataset.mood=guardianMood;
-    for(const [name,id] of [['sentinel','#apModeSentinel'],['prism','#apModePrism'],['guardian','#apModeGuardian']])q(id).setAttribute('aria-current',String(name===mode));
+    const stage=q('#apExperience');stage.dataset.mode=receiverReady?mode:'sentinel';stage.dataset.mood=guardianMood;stage.dataset.link=receiverReady?'live':'offline';
+    for(const [name,id] of [['sentinel','#apModeSentinel'],['prism','#apModePrism'],['guardian','#apModeGuardian']])q(id).setAttribute('aria-current',String(name===(receiverReady?mode:'sentinel')));
     q('#apCharacterMood').textContent=({drained:'ENERGY DEPLETED',standby:'AWAITING CONNECTION',resting:'OBSERVING · PAUSED',sick:'GUARDIAN · DRAWDOWN',protecting:'GUARDIAN · MONITORING',celebrating:'SENTINEL · CELEBRATING',watching:'SENTINEL · OBSERVING'})[guardianMood];
     q('#apLive').dataset.online=String(receiverReady);q('#apLinkText').textContent=receiverReady?'EA RECEIVER LIVE':'EA LINK UNVERIFIED';
     q('#apCoreFloating').textContent=money(campaign?.floatingMoney??commandState.financial?.floatingPL??floating,currency);
@@ -353,6 +355,7 @@ export function startCampaignCommandCenter({initialAccountId=''}={}){
     q('#apPrismState').textContent=prismActive?'PRISM CONTINUOUS · ACTIVE':prismReady?'PRISM RECEIVER · READY':'PRISM RECEIVER NOT VERIFIED';
     q('#apRecoveryNotice').textContent=prismActive?'PRISM reporting active. Recovery Bank reflects realized net results only; core exposure remains at risk.':prismReady?'PRISM receiver ready. Confirm the action through the verified EA command path.':'Awaiting separate PRISM EA telemetry. Drawdown Add will not silently submit a normal campaign order.';
     const drawdown=q('#apDrawdownAdd');drawdown.dataset.prismReady=String(prismReady);drawdown.setAttribute('aria-disabled',String(!prismReady));drawdown.title=prismReady?'Request PRISM addition through verified EA proposal':'PRISM EA receiver not verified; select for diagnostics';
+    const caps=Object.values(commandState.capabilities||{});q('#lmCapabilityCount').textContent=caps.length?caps.filter(c=>c.available===true).length+' / '+caps.length+' advertised ready':'No capabilities reported';
     q('#lmCampaignStatus').textContent=control?.live?(control.paused?'EA LIVE · PAUSED':'EA LIVE'):'CAMPAIGN TELEMETRY STANDBY';
 
     const runtime=control?.runtime||{};
@@ -436,15 +439,28 @@ export function startCampaignCommandCenter({initialAccountId=''}={}){
     }
     overlay.querySelectorAll('[data-manager-action],[data-live-action]').forEach((button)=>{
       const key=button.dataset.managerAction||button.dataset.liveAction;
-      const cap=capability(key);button.disabled=!cap?.available;
+      const cap=capability(key);button.disabled=cap?.available!==true;
       button.title=cap?.available?'EA verified capability · click to preview':cap?.reason||'Reporter/EA control capability unavailable';
     });
   }
 
+  function invalidateView(message){
+    commandState=null;selectedCampaignId=null;latestReceipt=null;cancelProposal();renderReceipt();
+    overlay.querySelectorAll('[data-live-action],[data-manager-action],[data-chain-action],[data-manual-add]').forEach(b=>{b.disabled=true;b.title=message;});
+    q('#lmComposer').querySelector('button').disabled=true;
+    q('#apDrawdownAdd').dataset.prismReady='false';q('#apDrawdownAdd').setAttribute('aria-disabled','true');
+    q('#apExperience').dataset.link='offline';q('#apExperience').dataset.mood='standby';q('#apExperience').dataset.mode='sentinel';
+    q('#apLive').dataset.online='false';q('#apLinkText').textContent='TELEMETRY UNAVAILABLE';
+    q('#lmScopeLink').textContent='NOT READY';q('#lmLinkPill').textContent='LINK NOT READY';q('#lmLinkPill').className='lm-link-pill bad';
+    q('#lmCapabilityCount').textContent='Awaiting verified state';
+    for(const id of ['lmScopeAccount','lmScopeSymbol','lmScopeCampaign','lmFloating','lmPositionsCount','lmCampaignBase','lmTargetEquity','lmStopAtr','lmTrailStart','lmTrailDistance','lmTrailStep','lmDirection','lmSession','lmEntryGate','lmProbability','apCoreFloating','apCorePositions','apCoreMargin','apRecoveryBank','apRecoveryCycles','apRecoveryTrigger','lmReporter','lmTerminal','lmExpert','lmBot'])q('#'+id).textContent='—';
+    q('#lmProgressBar').style.width='0%';q('#lmProgressPercent').textContent='—';q('#lmProgressCaption').textContent=message;q('#lmVictoryLine').textContent=message;q('#lmCampaignStatus').textContent='STANDBY';q('#lmRuntimeScope').textContent='UNVERIFIED';q('#lmPositionSummary').textContent='UNVERIFIED';q('#lmPositionRows').innerHTML='<tr><td colspan="8">Waiting for verified account data.</td></tr>';q('#lmCampaigns').textContent='Waiting for account data.';q('#apCharacterMood').textContent='AWAITING CONNECTION';q('#apPrismState').textContent='PRISM RECEIVER NOT VERIFIED';q('#apRecoveryNotice').textContent=message;q('#lmReceiverDiagnostics').textContent=message;q('#lmManagerCapabilityNotice').hidden=false;q('#lmManagerCapabilityNotice').textContent=message;
+    timeEngine.setState({},null);weeklyEditor.setState({},null,null);targetTracker.setState({accountId:null,equity:null});powerDock.update({positions:[],live:false,capabilities:{}});setIntent(message,'error');
+  }
   const runtime=createWorldCommandRuntime({
     initialAccountId:initialAccountId||sessionStorage.getItem('wisdo.selectedAccountId')||'',
-    onState:(state,meta)=>{commandState=state;selectedCampaignId=meta?.selectedCampaignId||state?.selectedCampaignId||state?.campaigns?.[0]?.campaignId||null;renderState();refreshIntentions();},
-    onStatus:({state,error})=>{if(state==='degraded'&&error)setIntent(`Live state unavailable · ${error.message}`,'error');},
+    onState:(state,meta)=>{if(!state)return; q('#lmComposer').querySelector('button').disabled=false;commandState=state;selectedCampaignId=meta?.selectedCampaignId||state?.selectedCampaignId||state?.campaigns?.[0]?.campaignId||null;renderState();refreshIntentions();},
+    onStatus:({state,error})=>{if(state==='binding'||(state==='degraded'&&error))invalidateView(error?`Live state unavailable · ${error.message}`:'Binding selected account…');},
     onReceipt:(receipt)=>{latestReceipt=receipt;renderReceipt();announceReceipt(receipt);},
   });
 
@@ -462,6 +478,7 @@ export function startCampaignCommandCenter({initialAccountId=''}={}){
 
   async function arm(action,options={}){
     try{
+      if(capability(action)?.available!==true)throw new Error(capability(action)?.reason||'Command not advertised by the selected receiver.');
       setIntent(`Revalidating ${action.replaceAll('_',' ')} against the live account…`,'warn');
       const next=await runtime.propose(action,{campaignId:selectedCampaignId,...options});
       if(Number(next.holdRequiredMs||0)<=0){
@@ -566,6 +583,7 @@ export function startCampaignCommandCenter({initialAccountId=''}={}){
 
   async function submitText(raw){
     try{
+      if(!commandState?.account?.accountId)throw new Error('Wait for the selected account to bind.');
       setIntent('WISDO is resolving your meaning against the live account and current conversation…','warn');
       const result=await intentRequest(raw);
       await handleIntentResult(result);
@@ -618,7 +636,7 @@ export function startCampaignCommandCenter({initialAccountId=''}={}){
   });
   q('#lmCampaigns').addEventListener('click',(event)=>{
     const button=event.target.closest('[data-campaign-id]');if(!button)return;
-    selectedCampaignId=runtime.selectCampaign(button.dataset.campaignId);renderState();
+    cancelProposal();selectedCampaignId=runtime.selectCampaign(button.dataset.campaignId);renderState();
   });
 
   q('#lmHold').addEventListener('pointerdown',(event)=>{
@@ -648,11 +666,11 @@ export function startCampaignCommandCenter({initialAccountId=''}={}){
 
   function open(){
     opened=true;overlay.hidden=false;document.documentElement.classList.add('wisdo-live-manager-active');
-    runtime.start().catch((error)=>setIntent(`Live Manager unavailable · ${error.message}`,'error'));
+    invalidateView('Waiting for verified account snapshot…');runtime.start().catch((error)=>setIntent(`Live Manager unavailable · ${error.message}`,'error'));
     refreshIntentions(true);
   }
   function close(){
-    opened=false;overlay.hidden=true;document.documentElement.classList.remove('wisdo-live-manager-active');cancelProposal();
+    opened=false;runtime.stop();overlay.hidden=true;document.documentElement.classList.remove('wisdo-live-manager-active');cancelProposal();
   }
   const keyHandler=(event)=>{if(opened&&event.key==='Escape'){event.preventDefault();proposal?cancelProposal():close();}};
   window.addEventListener('keydown',keyHandler,true);
