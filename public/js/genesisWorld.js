@@ -254,6 +254,40 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     mesh.parent=parent;mesh.position.set(x,y,z);mesh.scaling.set(...size);
     mesh.material=mat;mesh.isPickable=false;return mesh;
   }
+  function syncWreck(){
+    const w=game.wreck;
+    const sig=w?String(w.id)+':'+Boolean(w.restored)+':'+Boolean(w.salvaged):'';
+    if(sig===wreckSignature)return;
+    wreckRoot?.dispose(false,false);wreckRoot=null;wreckSignature=sig;
+    if(!w)return;
+    const root=wreckRoot=rootAt('starter-aircraft:'+w.id,w.x,w.z);
+    const B=BABYLON;
+    const shell=(name,from,to,r1,r2,mat,open=false)=>{
+      const a=new B.Vector3(...from),b=new B.Vector3(...to),d=b.subtract(a);
+      const m=B.MeshBuilder.CreateCylinder(name,{height:d.length(),diameterBottom:r1*2,diameterTop:r2*2,tessellation:32,cap:open?B.Mesh.NO_CAP:B.Mesh.CAP_ALL},scene);
+      m.parent=root;m.position=a.add(b).scale(.5);const axis=B.Vector3.Cross(B.Axis.Y,d.normalize());m.rotationQuaternion=axis.lengthSquared()>.000001?B.Quaternion.RotationAxis(axis.normalize(),Math.acos(Math.max(-1,Math.min(1,B.Vector3.Dot(B.Axis.Y,d.normalize()))))):B.Quaternion.Identity();
+      m.material=mat;m.isPickable=false;return m;
+    };
+    const metal=mats.iron,dark=mats.dark;
+    shell('fuselage-forward',[0,2.25,-4],[0,2.25,4],1.55,1.55,metal,true);
+    shell('nose',[0,2.25,4],[0,2.1,6.4],1.55,.22,metal);
+    shell('broken-aft',[.8,1.85,-7.8],[.4,2.1,-5.1],.75,1.48,metal,true);
+    for(let i=0;i<9;i++)for(const side of [-1,1])
+      block(root,'cabin-window',[.06,.45,.66],dark,side*1.52,2.7,-3.4+i*.85);
+    block(root,'cockpit-glass',[1.8,.55,.12],dark,0,2.85,4.9);
+    const wing=(side,broken)=>{
+      const x=side*4.1,z=broken?-1.8:0;
+      const m=block(root,'damaged-wing',[5.5,.25,2.2],metal,x,1.5,z);
+      m.rotation.y=side*.24;m.rotation.z=side*(broken?.22:.05);
+      shell('engine-nacelle',[side*3.3,.9,-.85],[side*3.3,.9,1.15],.61,.57,dark,true);
+    };
+    wing(-1,false);wing(1,!w.restored);
+    for(let i=0;i<5;i++){
+      const m=block(root,'scattered-wreckage',[.6+i*.11,.3,.8],i%2?dark:metal,-3+i*1.4,.35,5.5+Math.sin(i*2)*2);
+      m.rotation.y=i*.9;
+    }
+    if(!w.salvaged)for(let i=0;i<3;i++)block(root,'emergency-supply-case',[.75,.55,.6],mats.wood,-2+i*.9,.35,4.5);
+  }
   function drawResource(node){
     const p=rootAt('resource:'+node.id,node.x,node.z);
     if(node.type==='wood'||node.type==='moonleaf'){
@@ -599,6 +633,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     game.resources.forEach(drawResource);
     game.echoes.filter(e=>Math.hypot(e.x-game.position.x,e.z-game.position.z)<140).forEach(drawEcho);
     game.structures.forEach(drawBuilding);
+    syncWreck();
     makePlayer();makePrism();
     syncCompanion();
     let preferred='balanced';
@@ -696,6 +731,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     else root.dispose(false,false);
   }
   function syncScene(){
+    syncWreck();
     const desired=new Set(game.resources.map(node=>node.id));
     for(const [id,mesh] of nodeMeshes)if(!desired.has(id)){
       mesh.dispose(false,false);
@@ -905,6 +941,8 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
   }
   function getNearest(){
     const pos=player.position;
+    const w=game.wreck;
+    if(w&&game.island?.isHome!==false&&!w.restored&&Math.hypot(w.x-pos.x,w.z-pos.z)<=7)return {kind:'wreck',item:w};
     const resource=game.resources.filter(n=>n.ready).map(n=>({...n,d:Math.hypot(n.x-pos.x,n.z-pos.z)}))
       .filter(n=>n.d<5).sort((a,b)=>a.d-b.d)[0];
     const echo=game.echoes.map(e=>({...e,d:Math.hypot(e.x-pos.x,e.z-pos.z)}))
@@ -917,7 +955,10 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     const near=getNearest();
     if(!near){$('nearest').textContent='Move near resources';$('interact').textContent='Explore';$('interact').disabled=true;return;}
     $('interact').disabled=false;
-    if(near.kind==='resource'){
+    if(near.kind==='wreck'){
+      $('nearest').textContent=near.item.label;
+      $('interact').textContent=near.item.salvaged?'Repair aircraft':'Salvage aircraft';
+    }else if(near.kind==='resource'){
       $('nearest').textContent=clean(near.item.type)+' deposit';
       $('interact').textContent=(['wood','moonleaf'].includes(near.item.type)?'Harvest ':'Mine ')+clean(near.item.type);
     } else {
@@ -947,6 +988,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
   }
   async function interact(){
     const near=getNearest();if(!near)return announce('Walk closer to a resource or Echoform.');
+    if(near.kind==='wreck')return action({action:near.item.salvaged?'restoreWreck':'salvageWreck'});
     if(near.kind==='resource')return action({action:'gather',nodeId:near.item.id});
     if(!near.item.bonded)return action({action:near.item.discovered?'bond':'scan',echoId:near.item.id});
     const e=near.item;
@@ -1347,7 +1389,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       setupUI();
       ready=true;lastFrame=performance.now();lastMoveAt=performance.now();lastRefreshAt=performance.now();
       $('loading').style.display='none';
-      announce('Genesis World expanded! Open World Map to discover six enormous regions.');
+      announce(game.wreck&&!game.wreck.salvaged?'Recover supplies from the wreck. Press E to salvage.':'Explore your island. WASD to move, Shift to sprint, Space to jump.');
     }catch(error){
       $('load-status').textContent=error.message;
       $('retry').hidden=false;
