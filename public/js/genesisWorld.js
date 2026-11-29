@@ -1,5 +1,5 @@
 import { createGenesisTerrain } from './genesisTerrain.js?v=13';
-import { loadGenesisArtLibrary } from './genesisArtLibrary.js?v=18';
+import { loadGenesisArtLibrary } from './genesisArtLibrary.js?v=19';
 import { loadGenesisPhotoSurfaces,genesisSceneDisposed }
   from './genesisPhotoSurfaces.js?v=6';
 import { buildGenesisHybrid } from './genesisCreatureVisuals.js?v=7';
@@ -312,6 +312,10 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
   function drawBuilding(s){
     const p=rootAt('building:'+s.id,s.x,s.z);
     p.rotation.y=(s.rotation||0)*Math.PI/180;
+    const authoredKind={hut:'cabin',workbench:'workbench_model',mining_drill:'mining_drill',particle_collector:'particle_collector',motorboat:'motorboat',aircraft:'aircraft',spacecraft:'spacecraft'}[s.kind];
+    if(authoredKind&&loadedArt?.place(authoredKind,p,0,0,0,{scale:1})){
+      structureMeshes.set(s.id,p);return;
+    }
     if(drawGenesisStructure(scene,p,s,mats,{mobile:matchMedia('(max-width:950px)').matches})){
       structureMeshes.set(s.id,p);return;
     }
@@ -501,6 +505,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       if(genesisSceneDisposed(scene)){library.dispose();return;}
       if(terrainSystem?.setArtLibrary(library)){
         loadedArt=library;
+        for(const s of game.structures){structureMeshes.get(s.id)?.dispose(false,false);structureMeshes.delete(s.id);drawBuilding(s);}
         for(const remote of remotePlayers.values())if(!remote.animation)
           remote.animation=attachExplorerAvatar(library,remote.root);
         terrainSystem.update(player?.position.x??game.position.x,
