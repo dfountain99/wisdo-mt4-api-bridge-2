@@ -12,8 +12,8 @@ test('mobile controls sanitize stored settings to predictable safe bounds',()=>{
  assert.deepEqual(genesisInputSettings(),GENESIS_INPUT_DEFAULTS);
  assert.equal(genesisInputSettings({sensitivity:500}).sensitivity,2.5);
  assert.equal(genesisInputSettings({sensitivity:-12}).sensitivity,.35);
- assert.equal(genesisInputSettings({cameraDistance:-2}).cameraDistance,8);
- assert.equal(genesisInputSettings({cameraDistance:200}).cameraDistance,28);
+ assert.equal(genesisInputSettings({cameraDistance:-2}).cameraDistance,4);
+ assert.equal(genesisInputSettings({cameraDistance:200}).cameraDistance,18);
  assert.equal(genesisInputSettings({invertY:'false'}).invertY,false);
  assert.equal(genesisInputSettings({invertY:true}).invertY,true);
  assert.equal(genesisInputSettings({stickDeadZone:12}).stickDeadZone,.35);
@@ -68,7 +68,7 @@ test('mobile game HUD includes a real right-hand camera area, zoom and options',
   assert.match(html,new RegExp('id="'+name+'"'));
  }
  assert.ok(Number(/genesisWorld\.js\?v=(\d+)/.exec(html)?.[1]||0)>=8);
- assert.match(world,/genesisInputController\.js\?v=8/);
+ assert.ok(Number(/genesisInputController\.js\?v=(\d+)/.exec(world)?.[1]||0)>=9);
  assert.match(world,/genesisGamepadFrame/);
  assert.match(world,/look\.setPointerCapture\(event\.pointerId\)/);
  assert.match(world,/removeByType\('ArcRotateCameraPointersInput'\)/);
