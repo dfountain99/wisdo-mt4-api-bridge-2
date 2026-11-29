@@ -26,8 +26,7 @@ const WRECKS=Object.freeze([
 export function genesisStarterWreck(islandId){
   const match=/^island-([1-9]\d{0,8})$/.exec(String(islandId||''));
   if(!match)return null;
-  const index=(Number(match[1])-1)%WRECKS.length;
-  const wreck=WRECKS[index];
+  const wreck=WRECKS[2];
   return {id:'wreck-'+islandId,islandId,...wreck};
 }
 export function genesisWreckWithinReach(position,wreck,radius=7){
