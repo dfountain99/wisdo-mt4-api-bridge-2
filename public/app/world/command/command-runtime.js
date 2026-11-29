@@ -40,7 +40,7 @@ export function createWorldCommandRuntime({ onState = null, onStatus = null, onR
         if (accountId && String(payload.account?.accountId || '') !== accountId) throw new Error('Selected account does not match the response.');
         currentState = payload;
         ready = true;
-        if (!accountId && payload.account?.accountId) accountId = payload.account.accountId;
+        if (!accountId && payload.account?.accountId) accountId = String(payload.account.accountId);
         if (!selectedCampaignId || !payload.campaigns?.some((item) => item.campaignId === selectedCampaignId)) selectedCampaignId = payload.selectedCampaignId || payload.campaigns?.[0]?.campaignId || null;
         onState?.(payload, { selectedCampaignId });
         onStatus?.({ state: payload.executionHealth?.commandLinkReady ? 'live' : 'degraded', at: Date.now() });
@@ -96,6 +96,7 @@ export function createWorldCommandRuntime({ onState = null, onStatus = null, onR
     if (!ready || stopped || !currentState?.account?.accountId || String(currentState.account.accountId)!==String(accountId)) throw new Error('Wait for a verified account snapshot before requesting a command.');
     if (options.accountId && String(options.accountId)!==String(accountId)) throw new Error('Command account mismatch.');
     const revision = generation;
+    const campaignAtPreview = selectedCampaignId;
     const body = {
       action,
       accountId: options.accountId || accountId || currentState?.account?.accountId || '',
@@ -125,12 +126,12 @@ export function createWorldCommandRuntime({ onState = null, onStatus = null, onR
       counterDirection: options.counterDirection,
     };
     const payload = await request('/api/world/command/propose', { method: 'POST', body: JSON.stringify(body) });
-    if (revision !== generation || stopped || !ready) throw new Error('Account changed during command preview. Request a new preview.');
+    if (revision !== generation || campaignAtPreview !== selectedCampaignId || stopped || !ready) throw new Error('Account or campaign changed during command preview. Request a new preview.');
     return payload.proposal;
   }
 
   async function execute(proposal, heldForMs) {
-    if (!ready || stopped || (proposal?.accountId && String(proposal.accountId)!==String(accountId))) throw new Error('Account binding changed. Request a new preview.');
+    if (!ready || stopped || ((proposal?.account?.accountId || proposal?.accountId) && String(proposal.account?.accountId || proposal.accountId)!==String(accountId))) throw new Error('Account binding changed. Request a new preview.');
     if (!proposal?.proposalId || !proposal?.confirmationToken) throw new Error('Command proposal is incomplete.');
     const payload = await request('/api/world/command/execute', {
       method: 'POST',
