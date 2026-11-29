@@ -169,6 +169,49 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
    waterRipple.uOffset=(waterRipple.uOffset+dt*.018)%1;
    waterRipple.vOffset=(waterRipple.vOffset+dt*.011)%1;
  });
+ // Decorative coastal extension only: all existing playable coordinates,
+ // terrain heights, resource IDs and multiplayer rules remain unchanged.
+ const coastRoot=new BABYLON.TransformNode('genesis-coastal-horizon',scene);
+ const ocean=mat('genesis-ocean','#245d70',{alpha:.96});
+ ocean.bumpTexture=waterRipple;
+ ocean.specularColor=new BABYLON.Color3(.5,.58,.65);
+ ocean.specularPower=96;
+ const shoreMat=mat('genesis-coastal-rock','#877d69');
+ shoreMat.diffuseTexture=groundTex;
+ const perimeter=[];
+ const edgeSteps=Math.ceil(WORLD_LIMIT*2/40);
+ for(let side=0;side<4;side++)for(let step=0;step<edgeSteps;step++){
+   const v=-WORLD_LIMIT+2*WORLD_LIMIT*step/edgeSteps;
+   perimeter.push(side===0?[v,-WORLD_LIMIT]:side===1?[WORLD_LIMIT,v]:
+     side===2?[-v,WORLD_LIMIT]:[-WORLD_LIMIT,-v]);
+ }
+ function coastalRing(name,rows,material){
+   const positions=[],uvs=[],indices=[],normals=[],n=perimeter.length;
+   for(const row of rows)for(const [x,z] of perimeter){
+     const scale=1+row.offset/WORLD_LIMIT;
+     const xx=x*scale,zz=z*scale;
+     positions.push(xx,row.height(x,z),zz);
+     uvs.push(xx/18,zz/18);
+   }
+   for(let row=0;row<rows.length-1;row++)for(let i=0;i<n;i++){
+     const a=row*n+i,b=row*n+(i+1)%n;
+     indices.push(a,a+n,b,b,a+n,b+n);
+   }
+   BABYLON.VertexData.ComputeNormals(positions,indices,normals);
+   const mesh=new BABYLON.Mesh(name,scene),vd=new BABYLON.VertexData();
+   vd.positions=positions;vd.indices=indices;vd.normals=normals;vd.uvs=uvs;
+   vd.applyToMesh(mesh);mesh.parent=coastRoot;mesh.material=material;
+   mesh.isPickable=false;mesh.receiveShadows=true;mesh.freezeWorldMatrix();
+ }
+ coastalRing('genesis-coastal-slope',[
+   {offset:0,height:(x,z)=>terrainHeight(x,z)},
+   {offset:40,height:(x,z)=>Math.max(-1.7,terrainHeight(x,z)*.42)},
+   {offset:100,height:()=>-4},
+ ],shoreMat);
+ coastalRing('genesis-ocean-horizon',[
+   {offset:0,height:()=>-2.5},
+   {offset:560,height:()=>-2.5},
+ ],ocean);
  const glass=mat('neon-glass','#6be9f6',{glow:.55});
  const flowers=mat('glow-flora','#62f6b6',{glow:.38});
  function leafMaterial(biome){
@@ -531,6 +574,7 @@ export function createGenesisTerrain(scene,{mobile=false}={}){
    photoMaterials.clear();
    for(const texture of microBumps.values())texture.dispose();
    microBumps.clear();
+   coastRoot.dispose(false,false);
    scene.onBeforeRenderObservable.remove(rippleObserver);
    waterRipple.dispose();
    terrainMat.dispose();groundTex.dispose();
