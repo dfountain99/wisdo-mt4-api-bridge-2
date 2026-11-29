@@ -1,3 +1,4 @@
+import { genesisMotion,genesisTurn } from './genesisMotion.js?v=1';
 import { createGenesisTerrain } from './genesisTerrain.js?v=13';
 import { loadGenesisArtLibrary } from './genesisArtLibrary.js?v=18';
 import { loadGenesisPhotoSurfaces,genesisSceneDisposed }
@@ -13,7 +14,7 @@ import {genesisWildlifePose} from './genesisWildlifeBehavior.js?v=7';
 import {applyGenesisWoodDetail} from './genesisMaterialDetail.js?v=7';
 import {
  genesisInputSettings,genesisStickInput,genesisLookDelta,genesisOrbitClamp,genesisGamepadFrame
-} from './genesisInputController.js?v=8';
+} from './genesisInputController.js?v=9';
 import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,nearestWaystone } from './genesisWorldMap.js';
 /* WISDO Genesis v2 streaming open-world browser renderer: third-person Babylon world, no fake resources.
    All harvesting, crafting, construction and morph changes are validated by the server. */
@@ -24,6 +25,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
   const clean=(s)=>String(s||'').replace(/_/g,' ');
   let game=null,scene=null,engine=null,camera=null,player=null,prism=null,lighting=null,sunLight=null,terrainSystem=null,shadowGenerator=null;
   let loadedArt=null;
+  let motion={vx:0,vz:0,height:0,vy:0},jumpRequested=false,wreckRoot=null,wreckSignature='';
   // Low-poly remote avatars use a separate render budget from wildlife.
   const remotePlayers=new Map();
   let nearbyPromise=null,lastNearbyAt=0;
@@ -251,6 +253,40 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     mesh.setVerticesData(BABYLON.VertexBuffer.NormalKind,n);
     mesh.parent=parent;mesh.position.set(x,y,z);mesh.scaling.set(...size);
     mesh.material=mat;mesh.isPickable=false;return mesh;
+  }
+  function syncWreck(){
+    const w=game.wreck;
+    const sig=w?String(w.id)+':'+Boolean(w.restored)+':'+Boolean(w.salvaged):'';
+    if(sig===wreckSignature)return;
+    wreckRoot?.dispose(false,false);wreckRoot=null;wreckSignature=sig;
+    if(!w)return;
+    const root=wreckRoot=rootAt('starter-aircraft:'+w.id,w.x,w.z);
+    const B=BABYLON;
+    const shell=(name,from,to,r1,r2,mat,open=false)=>{
+      const a=new B.Vector3(...from),b=new B.Vector3(...to),d=b.subtract(a);
+      const m=B.MeshBuilder.CreateCylinder(name,{height:d.length(),diameterBottom:r1*2,diameterTop:r2*2,tessellation:32,cap:open?B.Mesh.NO_CAP:B.Mesh.CAP_ALL},scene);
+      m.parent=root;m.position=a.add(b).scale(.5);const axis=B.Vector3.Cross(B.Axis.Y,d.normalize());m.rotationQuaternion=axis.lengthSquared()>.000001?B.Quaternion.RotationAxis(axis.normalize(),Math.acos(Math.max(-1,Math.min(1,B.Vector3.Dot(B.Axis.Y,d.normalize()))))):B.Quaternion.Identity();
+      m.material=mat;m.isPickable=false;return m;
+    };
+    const metal=mats.iron,dark=mats.dark;
+    shell('fuselage-forward',[0,2.25,-4],[0,2.25,4],1.55,1.55,metal,true);
+    shell('nose',[0,2.25,4],[0,2.1,6.4],1.55,.22,metal);
+    shell('broken-aft',[.8,1.85,-7.8],[.4,2.1,-5.1],.75,1.48,metal,true);
+    for(let i=0;i<9;i++)for(const side of [-1,1])
+      block(root,'cabin-window',[.06,.45,.66],dark,side*1.52,2.7,-3.4+i*.85);
+    block(root,'cockpit-glass',[1.8,.55,.12],dark,0,2.85,4.9);
+    const wing=(side,broken)=>{
+      const x=side*4.1,z=broken?-1.8:0;
+      const m=block(root,'damaged-wing',[5.5,.25,2.2],metal,x,1.5,z);
+      m.rotation.y=side*.24;m.rotation.z=side*(broken?.22:.05);
+      shell('engine-nacelle',[side*3.3,.9,-.85],[side*3.3,.9,1.15],.61,.57,dark,true);
+    };
+    wing(-1,false);wing(1,!w.restored);
+    for(let i=0;i<5;i++){
+      const m=block(root,'scattered-wreckage',[.6+i*.11,.3,.8],i%2?dark:metal,-3+i*1.4,.35,5.5+Math.sin(i*2)*2);
+      m.rotation.y=i*.9;
+    }
+    if(!w.salvaged)for(let i=0;i<3;i++)block(root,'emergency-supply-case',[.75,.55,.6],mats.wood,-2+i*.9,.35,4.5);
   }
   function drawResource(node){
     const p=rootAt('resource:'+node.id,node.x,node.z);
@@ -597,14 +633,15 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     game.resources.forEach(drawResource);
     game.echoes.filter(e=>Math.hypot(e.x-game.position.x,e.z-game.position.z)<140).forEach(drawEcho);
     game.structures.forEach(drawBuilding);
+    syncWreck();
     makePlayer();makePrism();
     syncCompanion();
     let preferred='balanced';
     try{preferred=localStorage.getItem('wisdo:genesis:graphics')||preferred;}catch{}
     applyGraphicsMode(preferred,{save:false});
-    camera=new BABYLON.ArcRotateCamera('thirdperson',-Math.PI/2,1.14,16,
+    camera=new BABYLON.ArcRotateCamera('thirdperson',-Math.PI/2,1.14,7,
       new BABYLON.Vector3(player.position.x,1.5,player.position.z),scene);
-    camera.lowerRadiusLimit=8;camera.upperRadiusLimit=28;camera.lowerBetaLimit=.38;camera.upperBetaLimit=1.48;
+    camera.lowerRadiusLimit=4;camera.upperRadiusLimit=18;camera.lowerBetaLimit=.38;camera.upperBetaLimit=1.48;
     camera.wheelDeltaPercentage=.018;camera.panningSensibility=0;
     camera.attachControl(canvas,true);
     if(matchMedia('(max-width:950px)').matches){
@@ -694,6 +731,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     else root.dispose(false,false);
   }
   function syncScene(){
+    syncWreck();
     const desired=new Set(game.resources.map(node=>node.id));
     for(const [id,mesh] of nodeMeshes)if(!desired.has(id)){
       mesh.dispose(false,false);
@@ -736,7 +774,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     saveCameraSettings();
   }
   function saveCameraSettings(){
-    try{localStorage.setItem('wisdo:genesis:input-v8',JSON.stringify(inputSettings));}catch{}
+    try{localStorage.setItem('wisdo:genesis:input-v9',JSON.stringify(inputSettings));}catch{}
   }
   function tick(){
     if(!ready||!engine||!scene)return;
@@ -767,18 +805,21 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     let forward=(held.has('w')||held.has('arrowup')?1:0)-
       (held.has('s')||held.has('arrowdown')?1:0)-stick.y-controller.movement.y;
     const mag=Math.hypot(lateral,forward);
-    updatePlayerAnimation(mag);
     if(mag>.04){
       lateral/=Math.max(1,mag);forward/=Math.max(1,mag);
-      const f=cameraForward();
-      const dx=(f.x*forward+f.z*lateral)*game.speed*dt;
-      const dz=(f.z*forward-f.x*lateral)*game.speed*dt;
-      player.position.x=Math.max(-WORLD_LIMIT+5,Math.min(WORLD_LIMIT-5,player.position.x+dx));
-      player.position.z=Math.max(-WORLD_LIMIT+5,Math.min(WORLD_LIMIT-5,player.position.z+dz));
-      player.rotation.y=Math.atan2(dx,dz);
-      if(now-lastMoveAt>260)sendPosition().catch(()=>{});
     }
-    player.position.y=terrainHeight(player.position.x,player.position.z);
+    const f=cameraForward();
+    const speed=game.speed*(held.has('shift')?1:.68);
+    const grounded=terrainHeight(player.position.x,player.position.z);
+    motion=genesisMotion(motion,{x:f.x*forward+f.z*lateral,z:f.z*forward-f.x*lateral,speed,dt,jump:jumpRequested,ground:grounded});
+    jumpRequested=false;
+    const dx=motion.dx,dz=motion.dz;
+    player.position.x=Math.max(-WORLD_LIMIT+5,Math.min(WORLD_LIMIT-5,player.position.x+dx));
+    player.position.z=Math.max(-WORLD_LIMIT+5,Math.min(WORLD_LIMIT-5,player.position.z+dz));
+    player.position.y=terrainHeight(player.position.x,player.position.z)+motion.height;
+    if(Math.hypot(motion.vx,motion.vz)>.08)player.rotation.y=genesisTurn(player.rotation.y,Math.atan2(motion.vx,motion.vz),dt);
+    updatePlayerAnimation(Math.min(1,Math.hypot(motion.vx,motion.vz)/Math.max(1,game.speed)));
+    if(now-lastMoveAt>180&&(Math.hypot(dx,dz)>.0001||Math.hypot(player.position.x-(lastConfirmedPosition?.x??0),player.position.z-(lastConfirmedPosition?.z??0))>.05))sendPosition().catch(()=>{});
     for(const remote of remotePlayers.values()){
       const dx=remote.x-remote.root.position.x,dz=remote.z-remote.root.position.z;
       const blend=Math.min(1,dt*4);
@@ -788,7 +829,10 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       animateExplorer(remote.animation,Math.min(1,distance*.8));
       if(distance>.02)remote.root.rotation.y=Math.atan2(dx,dz);
     }
-    camera.target.set(player.position.x,player.position.y+1.9,player.position.z);
+    const cameraBlend=1-Math.exp(-12*dt);
+    camera.target.x+=(player.position.x-camera.target.x)*cameraBlend;
+    camera.target.y+=(player.position.y+1.55-camera.target.y)*cameraBlend;
+    camera.target.z+=(player.position.z-camera.target.z)*cameraBlend;
     // Only regenerate when crossing an 80m terrain-chunk boundary.
     if(terrainSystem?.update(player.position.x,player.position.z)){
       lastRefreshAt=now;
@@ -885,6 +929,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       }catch(error){
         if(error.position&&Number.isFinite(error.position.x)&&Number.isFinite(error.position.z)){
           player.position.x=error.position.x;player.position.z=error.position.z;
+          motion={vx:0,vz:0,height:0,vy:0};
           lastConfirmedPosition={...error.position};
           if(++movementWarnings===1)announce('Movement synchronized with server.',true);
         }
@@ -895,19 +940,26 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
   }
   function getNearest(){
     const pos=player.position;
+    const w=game.wreck;
+    const wreckDistance=w?Math.hypot(w.x-pos.x,w.z-pos.z):Infinity;
+    if(w&&game.island?.isHome!==false&&!w.salvaged&&wreckDistance<=7)return {kind:'wreck',item:w};
     const resource=game.resources.filter(n=>n.ready).map(n=>({...n,d:Math.hypot(n.x-pos.x,n.z-pos.z)}))
       .filter(n=>n.d<5).sort((a,b)=>a.d-b.d)[0];
     const echo=game.echoes.map(e=>({...e,d:Math.hypot(e.x-pos.x,e.z-pos.z)}))
       .filter(e=>e.d<6).sort((a,b)=>a.d-b.d)[0];
+    if(w&&game.island?.isHome!==false&&w.salvaged&&!w.restored&&wreckDistance<=7&&Object.entries(w.repair||{}).every(([k,v])=>(game.inventory[k]||0)>=v)&&wreckDistance<Math.min(resource?.d??Infinity,echo?.d??Infinity))return {kind:'wreck',item:w};
     if(echo&&(!resource||echo.d<resource.d))return {kind:'echo',item:echo};
     if(resource)return {kind:'resource',item:resource};
     return null;
   }
   function showNearest(){
     const near=getNearest();
-    if(!near){$('nearest').textContent='Move near resources';$('interact').textContent='Explore';$('interact').disabled=true;return;}
+    if(!near){$('nearest').textContent=game.wreck?.salvaged&&!game.wreck?.restored?'Gather aircraft repair materials · explore nearby resources':'Move near resources';$('interact').textContent='Explore';$('interact').disabled=true;return;}
     $('interact').disabled=false;
-    if(near.kind==='resource'){
+    if(near.kind==='wreck'){
+      $('nearest').textContent=near.item.label;
+      $('interact').textContent=near.item.salvaged?'Repair aircraft':'Salvage aircraft';
+    }else if(near.kind==='resource'){
       $('nearest').textContent=clean(near.item.type)+' deposit';
       $('interact').textContent=(['wood','moonleaf'].includes(near.item.type)?'Harvest ':'Mine ')+clean(near.item.type);
     } else {
@@ -937,6 +989,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
   }
   async function interact(){
     const near=getNearest();if(!near)return announce('Walk closer to a resource or Echoform.');
+    if(near.kind==='wreck')return action({action:near.item.salvaged?'restoreWreck':'salvageWreck'});
     if(near.kind==='resource')return action({action:'gather',nodeId:near.item.id});
     if(!near.item.bonded)return action({action:near.item.discovered?'bond':'scan',echoId:near.item.id});
     const e=near.item;
@@ -1123,6 +1176,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
         for(const remote of remotePlayers.values())disposeRemoteExplorer(remote);
         remotePlayers.clear();
       }
+      motion={vx:0,vz:0,height:0,vy:0};
       player.position.x=game.position.x;player.position.z=game.position.z;
       player.position.y=terrainHeight(player.position.x,player.position.z);
       prism.position.x=player.position.x-2;prism.position.z=player.position.z-2;
@@ -1138,7 +1192,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     const fieldKit=$('field-kit'),toggle=$('field-toggle');
     try{
       inputSettings=genesisInputSettings(
-        JSON.parse(localStorage.getItem('wisdo:genesis:input-v8')||'{}'));
+        JSON.parse(localStorage.getItem('wisdo:genesis:input-v9')||'{}'));
     }catch{inputSettings=genesisInputSettings();}
     $('look-sensitivity').value=String(inputSettings.sensitivity);
     $('look-invert-y').checked=inputSettings.invertY;
@@ -1155,6 +1209,17 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     $('camera-center').addEventListener('click',centerCamera);
     $('camera-zoom-in').addEventListener('click',()=>changeZoom(-2));
     $('camera-zoom-out').addEventListener('click',()=>changeZoom(2));
+    const canvas=$('renderCanvas');
+    canvas.addEventListener('dblclick',()=>{
+      if(!matchMedia('(pointer:fine)').matches||document.pointerLockElement===canvas)return;
+      try{Promise.resolve(canvas.requestPointerLock?.()).catch(()=>{});}catch{}
+    });
+    document.addEventListener('mousemove',event=>{
+      if(document.pointerLockElement===canvas)aimCamera(event.movementX,event.movementY);
+    });
+    document.addEventListener('pointerlockchange',()=>{
+      if(document.pointerLockElement!==canvas){held.clear();jumpRequested=false;}
+    });
     const look=$('look-pad');
     let previous={x:0,y:0};
     look.addEventListener('pointerdown',event=>{
@@ -1299,6 +1364,8 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       if(['w','a','s','d','arrowup','arrowleft','arrowright','arrowdown'].includes(key)){
         held.add(key);e.preventDefault();
       }
+      if(key==='shift'){held.add(key);e.preventDefault();}
+      if(key===' '&&!e.repeat){e.preventDefault();jumpRequested=true;}
       if(key==='e'&&!e.repeat){e.preventDefault();interact();}
       if(key==='b'&&!e.repeat){e.preventDefault();document.querySelector('[data-tab="build"]').click();}
       if(key==='m'&&!e.repeat){e.preventDefault();$('map-open').click();}
@@ -1306,6 +1373,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     });
     window.addEventListener('keyup',e=>held.delete(e.key.toLowerCase()));
     window.addEventListener('blur',()=>{
+      motion={vx:0,vz:0,height:motion.height,vy:motion.vy};jumpRequested=false;
       held.clear();joystick.x=0;joystick.y=0;joystick.active=false;
       $('joystick-knob').style.transform='translate(0,0)';
     });
@@ -1334,7 +1402,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       setupUI();
       ready=true;lastFrame=performance.now();lastMoveAt=performance.now();lastRefreshAt=performance.now();
       $('loading').style.display='none';
-      announce('Genesis World expanded! Open World Map to discover six enormous regions.');
+      announce(game.wreck&&!game.wreck.salvaged?'Recover supplies from the wreck. Press E to salvage.':'Explore your island. WASD to move, Shift to sprint, Space to jump.');
     }catch(error){
       $('load-status').textContent=error.message;
       $('retry').hidden=false;

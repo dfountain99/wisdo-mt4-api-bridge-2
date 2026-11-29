@@ -4,7 +4,7 @@
  * checked by the authoritative Genesis API.
  */
 export const GENESIS_INPUT_DEFAULTS=Object.freeze({
- sensitivity:1,invertY:false,stickDeadZone:.12,stickCurve:1.25,cameraDistance:16,
+ sensitivity:1,invertY:false,stickDeadZone:.12,stickCurve:1.25,cameraDistance:7,
 });
 export function genesisInputSettings(raw={}){
  const s=raw&&typeof raw==='object'?raw:{};
@@ -16,7 +16,7 @@ export function genesisInputSettings(raw={}){
   invertY:s.invertY===true,
   stickDeadZone:number('stickDeadZone',.12,0,.35),
   stickCurve:number('stickCurve',1.25,1,2),
-  cameraDistance:number('cameraDistance',16,8,28),
+  cameraDistance:number('cameraDistance',7,4,18),
  };
 }
 export function genesisStickInput(x,y,settings=GENESIS_INPUT_DEFAULTS){
