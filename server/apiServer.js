@@ -6755,6 +6755,31 @@ export async function startApiServer({ config, mt4SyncService, mt4CommandService
     return res.json(compact);
   }
 
+  // Separate endpoint: old deployments return 404 instead of consuming commands.
+  app.post('/mt4-reporter-presence', async (req, res) => {
+    try {
+      const pairingCode = String(req.body?.pairingCode || '').trim();
+      await mt4SyncService.validateReporterAuth(req.headers, { pairingCode });
+      const pairing = await mt4SyncService.getOrRecoverPairingCode(pairingCode);
+      const accountNumber = String(req.body?.accountNumber || '').trim();
+      if (!pairing?.discordUserId || !pairing?.accountId || !pairing.accountNumber ||
+          accountNumber !== String(pairing.accountNumber).trim()) {
+        return sendMt4PollJson(res, { ok: false, error: 'Reporter account not paired or mismatched' }, 409);
+      }
+      const receiverId = String(req.body?.receiverId || '').trim().slice(0, 180);
+      if (!receiverId) return sendMt4PollJson(res, { ok: false, error: 'Receiver ID required' }, 400);
+      scheduleReporterHeartbeat({
+        userId: pairing.discordUserId, accountId: pairing.accountId,
+        terminal: 'MT4', receiverId,
+        meta: { accountNumber, reporterVersion: String(req.body?.reporterVersion || '').slice(0, 80),
+          presenceOnly: true, commandExecution: false, poll: false },
+      });
+      return sendMt4PollJson(res, { ok: true, hasCommand: false, presenceOnly: true, commandExecution: false });
+    } catch (error) {
+      return sendMt4PollJson(res, { ok: false, error: String(error.message || 'Reporter presence failed').slice(0, 500) }, error.statusCode || 500);
+    }
+  });
+
   app.post('/mt4-command-poll', async (req, res) => {
     try {
       const pairingCode = String(req.body?.pairingCode || '').trim();
@@ -6764,19 +6789,6 @@ export async function startApiServer({ config, mt4SyncService, mt4CommandService
       const accountId = pairing.accountId || null;
       const accountNumber = String(req.body?.accountNumber || pairing.accountNumber || '').trim();
       const receiverId = String(req.body?.receiverId || req.body?.terminalId || pairingCode);
-      // Presence-only integrated reporters must not claim or consume queued commands.
-      if (req.body?.presenceOnly === true) {
-        if (!accountId || !pairing.accountNumber || accountNumber !== String(pairing.accountNumber).trim()) {
-          return sendMt4PollJson(res, { ok: false, error: 'Reporter account not paired or mismatched' }, 409);
-        }
-        scheduleReporterHeartbeat({
-          userId: pairing.discordUserId, accountId,
-          terminal: 'MT4', receiverId: receiverId.slice(0, 180),
-          meta: { accountNumber, reporterVersion: String(req.body?.reporterVersion || '').slice(0, 80),
-            presenceOnly: true, commandExecution: false, poll: false },
-        });
-        return sendMt4PollJson(res, { ok: true, hasCommand: false, presenceOnly: true, commandExecution: false });
-      }
       if (shouldThrottleReporterPoll(`${pairingCode}:${accountId || accountNumber}:${receiverId}`)) {
         return sendMt4PollJson(res, { ok: true, hasCommand: false, throttled: true, pollAfterMs: Math.max(1000, Number(process.env.WISDO_MT4_POLL_AFTER_MS || 2000)) });
       }
