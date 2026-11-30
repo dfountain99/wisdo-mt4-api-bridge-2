@@ -6726,7 +6726,7 @@ export async function startApiServer({ config, mt4SyncService, mt4CommandService
           });
         });
       }
-      res.json({ ...result, responseMs });
+      res.json({ ...result, responseMs, reporterPresenceOnlySupported: true });
     }
     catch (error) {
       const responseMs = Date.now() - startedAt;
