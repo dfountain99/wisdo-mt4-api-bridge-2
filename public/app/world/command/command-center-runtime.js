@@ -3,6 +3,7 @@ import { createWisdoTimeEngine } from './wisdo-time-engine.js';
 import { createWisdoWeeklyScheduleEditor } from './wisdo-weekly-schedule-editor.js';
 import { mountEaPowerDock } from '../../../js/ea-power-dock.js';
 import { createLiveTargetTracker } from './live-target-tracker.js';
+import { mountPrismAscension } from './prism-ascension-rc4.js?v=20261129-rc4';
 
 const esc=(value='')=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#039;');
 const finite=(value,fallback=0)=>Number.isFinite(Number(value))?Number(value):fallback;
@@ -21,7 +22,7 @@ function ensureStyles(){
   link.href=href;
   let aether=document.querySelector('link[data-wisdo-aether-prism]');
   if(!aether){aether=document.createElement('link');aether.rel='stylesheet';aether.dataset.wisdoAetherPrism='1';document.head.appendChild(aether);}
-  aether.href='/app/world/command/aether-prism-v1.css?v=20261129-ascension';
+  aether.href='/app/world/command/aether-prism-v1.css?v=20261129-ascension-rc4';
 }
 
 function markup(){
@@ -54,7 +55,7 @@ function markup(){
           <div class="ap-figure" role="img" aria-label="WISDO, a bronze and obsidian holographic intelligence transforming into rainbow crystalline energy">
             <div class="ap-orbit" aria-hidden="true"></div><div class="ap-ascension-halo" aria-hidden="true"></div><div class="ap-ascension-shield" aria-hidden="true"></div><div class="ap-ascension-scan" aria-hidden="true"></div><div class="ap-ascension-platform" aria-hidden="true"></div>
             <img class="ap-character" src="/app/world/command/aether-prism-character-v1.png" alt="" loading="eager" decoding="async">
-            <div class="ap-modes" aria-label="Current character form"><span id="apModeSentinel" aria-current="true">SENTINEL</span><span id="apModePrism" aria-current="false">PRISM</span><span id="apModeGuardian" aria-current="false">GUARDIAN</span></div>
+            <canvas class="ap-3d-canvas" id="ap3dCanvas" aria-hidden="true"></canvas><div class="ap-modes" aria-label="Current character form"><span id="apModeSentinel" aria-current="true">SENTINEL</span><span id="apModePrism" aria-current="false">PRISM</span><span id="apModeGuardian" aria-current="false">GUARDIAN</span></div>
           </div>
           <section class="ap-panel ap-recovery" aria-label="PRISM recovery telemetry">
             <span class="ap-panel-eyebrow">INDEPENDENT RECOVERY</span><h2>PRISM RECOVERY</h2>
@@ -64,6 +65,7 @@ function markup(){
           </section>
         </div>
         <footer class="ap-footer">
+          <div class="ap-renderer-controls"><button type="button" id="apRendererToggle" aria-pressed="false">Use 3D character</button><span id="apRendererStatus">Original portrait · visual only</span></div>
           <a class="ap-academy-link" href="/app/campaign-academy" target="_blank" rel="noopener noreferrer"><span>PRISM · READ-ONLY MENTOR</span><strong>Open Campaign Academy ↗</strong><small>Train tracks · Trade memory · ATLAS Gold</small></a>
           <button id="apDrawdownAdd" class="ap-drawdown" type="button" data-prism-ready="false" aria-disabled="true" title="PRISM EA receiver not verified; select to view diagnostics">DRAWDOWN ADD</button>
           <div class="ap-prism-status" role="status" aria-live="polite"><b id="apPrismState">PRISM RECEIVER NOT VERIFIED</b> · <span id="apCharacterMood">SENTINEL · OBSERVING</span></div>
@@ -216,6 +218,7 @@ export function startCampaignCommandCenter({initialAccountId=''}={}){
 
   const overlay=document.getElementById('wisdoCommandOverlay');
   const q=(id)=>overlay.querySelector(id);
+  const prismRenderer=mountPrismAscension(q('#apExperience'),{canvas:q('#ap3dCanvas'),button:q('#apRendererToggle'),status:q('#apRendererStatus')});
   let commandState=null;
   let selectedCampaignId=null;
   let latestReceipt=null;
@@ -666,11 +669,11 @@ export function startCampaignCommandCenter({initialAccountId=''}={}){
 
   function open(){
     opened=true;overlay.hidden=false;document.documentElement.classList.add('wisdo-live-manager-active');
-    invalidateView('Waiting for verified account snapshot…');runtime.start().catch((error)=>setIntent(`Live Manager unavailable · ${error.message}`,'error'));
+    invalidateView('Waiting for verified account snapshot…');prismRenderer.setActive(true);runtime.start().catch((error)=>setIntent(`Live Manager unavailable · ${error.message}`,'error'));
     refreshIntentions(true);
   }
   function close(){
-    opened=false;runtime.stop();overlay.hidden=true;document.documentElement.classList.remove('wisdo-live-manager-active');cancelProposal();
+    opened=false;prismRenderer.setActive(false);runtime.stop();overlay.hidden=true;document.documentElement.classList.remove('wisdo-live-manager-active');cancelProposal();
   }
   const keyHandler=(event)=>{if(opened&&event.key==='Escape'){event.preventDefault();proposal?cancelProposal():close();}};
   window.addEventListener('keydown',keyHandler,true);
@@ -683,5 +686,5 @@ export function startCampaignCommandCenter({initialAccountId=''}={}){
   };
   window.addEventListener('wisdo:account-selected',workspaceHandler);
 
-  return {open,close,stop(){runtime.stop();timeEngine.destroy();powerDock.destroy();targetTracker.destroy();clearInterval(holdTimer);window.removeEventListener('keydown',keyHandler,true);window.removeEventListener('wisdo:account-selected',workspaceHandler);document.documentElement.classList.remove('wisdo-live-manager-active');overlay.remove();}};
+  return {open,close,stop(){prismRenderer.destroy();runtime.stop();timeEngine.destroy();powerDock.destroy();targetTracker.destroy();clearInterval(holdTimer);window.removeEventListener('keydown',keyHandler,true);window.removeEventListener('wisdo:account-selected',workspaceHandler);document.documentElement.classList.remove('wisdo-live-manager-active');overlay.remove();}};
 }

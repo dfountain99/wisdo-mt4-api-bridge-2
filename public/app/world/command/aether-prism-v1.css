@@ -65,3 +65,13 @@
 @keyframes ap-ascension-spin{to{transform:translateX(-50%) rotate(360deg)}}
 @keyframes ap-ascension-scan{0%,100%{top:16%;opacity:.1}50%{top:80%;opacity:.6}}
 @media(prefers-reduced-motion:reduce){.ap-experience,.ap-experience *,.ap-experience *:before,.ap-experience *:after{animation:none!important;transition:none!important}}
+
+/* RC4: independent articulated renderer. Original portrait stays available. */
+.ap-3d-canvas{display:none;position:absolute;inset:18px 0 0;width:100%;height:calc(100% - 18px);z-index:2;pointer-events:none}
+.ap-experience[data-prism-renderer="procedural"] .ap-3d-canvas{display:block}
+.ap-experience[data-prism-renderer="procedural"] .ap-character{visibility:hidden;animation:none!important}
+.ap-renderer-controls{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 12px;width:100%;position:relative;z-index:5}
+.ap-renderer-controls button{border:1px solid #6584a2;border-radius:8px;background:#12243a;color:#e4f1ff;font:inherit;font-size:12px;padding:8px 14px;cursor:pointer}
+.ap-renderer-controls button:disabled{opacity:.6;cursor:not-allowed}
+.ap-renderer-controls button:focus-visible{outline:2px solid #93dbff;outline-offset:3px}
+.ap-renderer-controls span{color:#b0c6dd;font-size:11px}
