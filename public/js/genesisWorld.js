@@ -1,6 +1,6 @@
 import { genesisMotion,genesisTurn } from './genesisMotion.js?v=1';
 import { createGenesisTerrain } from './genesisTerrain.js?v=13';
-import { loadGenesisArtLibrary } from './genesisArtLibrary.js?v=18';
+import { loadGenesisArtLibrary } from './genesisArtLibrary.js?v=19';
 import { loadGenesisPhotoSurfaces,genesisSceneDisposed }
   from './genesisPhotoSurfaces.js?v=6';
 import { buildGenesisHybrid } from './genesisCreatureVisuals.js?v=7';
@@ -85,6 +85,26 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
         <div class="cost">Materials: ${costText(r.requires)}</div>
         <small>Creates: ${costText(r.grants)}${r.needs?' · Station: '+esc(r.needs):''}</small></div>`;
     }).join('');
+    const sim=game.simulation;
+    if(sim){
+      const panel=$('craft-items');
+      const q=sim.researchNext;
+      const age=Number(sim.age||0);
+      const home=game.island?.isHome!==false;
+      const machines=game.structures.filter(s=>home&&['mining_drill','particle_collector'].includes(s.kind));
+      const controls=document.createElement('div');
+      controls.className='option';
+      controls.innerHTML='<strong>Civilization · '+esc(sim.ageName)+'</strong><div class="cost">Age '+(age+1)+' / 7</div>'+
+        (q?'<small>Research: '+esc(q.id)+' · '+costText(q.cost)+' · Station: '+esc(q.station)+'</small><button data-sim-action="researchAge" '+(home&&hasCost(q.cost)&&game.structures.some(s=>s.kind===q.station)?'':'disabled')+'>Research next age</button>':'<small>Maximum age achieved.</small>')+
+        '<div class="cost">PRISM role: '+esc(sim.prismMode)+'</div>'+
+        (sim.modes||[]).map(m=>'<button data-sim-action="prismMode" data-mode="'+esc(m)+'" '+(home&&(m!=='overseer'||age>=4)?'':'disabled')+'>'+esc(m)+'</button>').join(' ')+
+        '<div class="cost">Profession: '+esc(sim.profession)+'</div>'+
+        (sim.professions||[]).map(m=>'<button data-sim-action="profession" data-profession="'+esc(m)+'" '+(home?'':'disabled')+'>'+esc(m)+'</button>').join(' ')+
+        machines.map(s=>{const m=sim.machines?.[s.id];return '<div class="cost">'+esc(s.kind)+' · '+(m?(m.ready?'Ready to collect':'Processing'):'Idle')+'</div><button data-sim-action="'+(m?'machineCollect':'machineStart')+'" data-machine="'+esc(s.id)+'" '+(m&&!m.ready?'disabled':'')+'>'+(m?'Collect':'Start (1 fuel cell)')+'</button>';}).join('');
+      controls.addEventListener('click',e=>{const btn=e.target.closest('[data-sim-action]');if(btn)action({action:btn.dataset.simAction,mode:btn.dataset.mode,profession:btn.dataset.profession,structureId:btn.dataset.machine});});
+      panel.prepend(controls);
+      for(const btn of panel.querySelectorAll('[data-craft]'))if(Number(game.recipes[btn.dataset.craft]?.age||0)>age)btn.disabled=true;
+    }
     const evolution=game.evolution;
     if(evolution&&$('evolution-items')){
       const credits=Number(evolution.researchPoints||0);
@@ -123,7 +143,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
     $('snap-tools').hidden=Boolean(buildSelection&&!genesisIsModular(buildSelection));
     $('snap-next').hidden=!Boolean(buildSelection&&snapAnchorId);
     $('build-items').innerHTML=Object.entries(game.buildings).map(([id,b])=>{
-      const ready=ownsIsland&&(!b.needs||game.structures.some(s=>s.kind===b.needs));
+      const ready=ownsIsland&&Number(b.age||0)<=Number(game.simulation?.age||0)&&(!b.needs||game.structures.some(s=>s.kind===b.needs));
       return `<div class="option"><div class="row"><strong>${esc(b.label)}</strong>
         <button type="button" data-build="${esc(id)}" ${hasCost(b.cost)&&ready?'':'disabled'}>
         ${buildSelection===id?'Selected':'Preview'}</button></div>
@@ -348,6 +368,10 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
   function drawBuilding(s){
     const p=rootAt('building:'+s.id,s.x,s.z);
     p.rotation.y=(s.rotation||0)*Math.PI/180;
+    const authoredKind={hut:'cabin',workbench:'workbench_model',mining_drill:'mining_drill',particle_collector:'particle_collector',motorboat:'motorboat',aircraft:'aircraft',spacecraft:'spacecraft'}[s.kind];
+    if(authoredKind&&loadedArt?.place(authoredKind,p,0,0,0,{scale:1})){
+      structureMeshes.set(s.id,p);return;
+    }
     if(drawGenesisStructure(scene,p,s,mats,{mobile:matchMedia('(max-width:950px)').matches})){
       structureMeshes.set(s.id,p);return;
     }
@@ -537,6 +561,7 @@ import { terrainHeight,biomeAt,WORLD_LIMIT,WAYSTONES,CHUNK_SIZE,worldChunk,neare
       if(genesisSceneDisposed(scene)){library.dispose();return;}
       if(terrainSystem?.setArtLibrary(library)){
         loadedArt=library;
+        for(const s of game.structures){structureMeshes.get(s.id)?.dispose(false,false);structureMeshes.delete(s.id);drawBuilding(s);}
         for(const remote of remotePlayers.values())if(!remote.animation)
           remote.animation=attachExplorerAvatar(library,remote.root);
         terrainSystem.update(player?.position.x??game.position.x,
