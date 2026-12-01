@@ -1,3 +1,4 @@
+import { registerAtlasGoldFeed } from './atlasGoldFeed.js';
 // Read-only campaign mentor. No command bus, broker, EA or order dependencies.
 const text = (v, max=120) => typeof v === 'string' ? v.slice(0,max) : '';
 const number = v => typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -31,6 +32,7 @@ export function deterministicMentor(ctx){
   return out.join(' ');
 }
 export function registerCampaignMentorRoutes(app,{currentUserId,env=process.env,fetchImpl=globalThis.fetch}={}){
+  registerAtlasGoldFeed(app,{currentUserId,env,fetchImpl});
   const last=new Map();let active=0;
   app.post('/api/wisdo/campaign-mentor/explain',async(req,res)=>{
     res.set('Cache-Control','no-store');
