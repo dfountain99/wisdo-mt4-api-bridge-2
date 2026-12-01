@@ -112,6 +112,10 @@ export class WorldCommandCenterService {
       if(key==='CHAIN_RESUME' && !snapshot.campaignControl?.behaviorPaused){available=false;reason='Chain is not paused.';}
       if (['COUNTER_IF_VALID','DIRECTIONAL_ENTRY_IF_VALID'].includes(key) && Number(snapshot.campaignControl?.behaviorVersion||0)===13){available=false;reason='V13 assigns these operation IDs to staged-chain controls.';}
       if (key==='SET_EA_SCHEDULE' && (!supportsScheduleClock(snapshot.campaignControl))) {available=false;reason='Weekly schedule requires a compatible HIGHTOWER v6.21 or Rewire v6.12 EA with the matching updated Reporter; the website alone cannot enforce hours.';}
+      if(snapshot.campaignControl?.managerOpsVersion===6101 && (CAMPAIGN_ACTIONS[key]||key==='SET_EA_SCHEDULE')){
+        if(snapshot.account?.demoVerified!==true||!['SET_STOP_ATR','TRIM_CAMPAIGN'].includes(key)){available=false;reason='6.10 RC2 is demo-only and supports only one-time stop tightening and add-on trims.';}
+        else if(snapshot.campaignControl.phase!==1||!snapshot.campaignControl.positions?.some(p=>key!=='TRIM_CAMPAIGN'||p.role===1)){available=false;reason='6.10 RC2 requires an active eligible ticket; trims exclude core holds.';}
+      }
       connected[key] = { key, label: definition.label, command: definition.command, safetyLevel: definition.level, scope: definition.scope, available, reason, connected: true };
     }
     for (const [key, reason] of Object.entries(NOT_CONNECTED)) connected[key] = { key, label: key.replaceAll('_', ' '), available: false, connected: false, reason, safetyLevel: key.includes('CLOSE') || key === 'LOCK_PROFIT' ? 3 : 2 };
@@ -173,6 +177,15 @@ export class WorldCommandCenterService {
     // Rewire V6.12 implements operation 12 for user-requested SONIC additions.
     // Operation 18 is a Unity v6.21 evaluate-add instruction, not a direct add in Rewire.
     // The explicit Add One UI requests ARM_SONIC itself, with a single, bounded ticket.
+    const rc2=snapshot.campaignControl?.managerOpsVersion===6101&&Boolean(CAMPAIGN_ACTIONS[action]);
+    if(rc2){
+      const c=snapshot.campaignControl, lane=snapshot.campaigns.find(x=>x.campaignId===body.campaignId);
+      if(!lane||String(lane.symbol)!==String(c.symbol)||Number(lane.magicNumber)!==Number(c.magic))throw Object.assign(new Error('Select the exact RC2 demo symbol and magic lane.'),{statusCode:409});
+      const eligible=c.positions.filter(p=>lane.positions?.some(t=>Number(t.ticket)===p.ticket)&&(action!=='TRIM_CAMPAIGN'||p.role===1)).map(p=>p.ticket);
+      const tickets=Array.isArray(body.tickets)&&body.tickets.length?body.tickets.map(Number):eligible;
+      if(!tickets.length||tickets.length>12||tickets.some(t=>!eligible.includes(t)))throw Object.assign(new Error('Choose up to 12 eligible RC2 demo tickets.'),{statusCode:409});
+      body={...body,tickets};
+    }
     const packet = CAMPAIGN_ACTIONS[action] ? campaignPacket(action, {
       ...body,
       ...(action==='ARM_SONIC' ? {burstCount:Math.max(1,Math.min(3,Number(body.burstCount)||1)),durationSeconds:Number(body.durationSeconds)||30} : {}),
@@ -208,12 +221,13 @@ export class WorldCommandCenterService {
       positionId: affected.position?.ticket || null,
       symbol: action==='SET_EA_SCHEDULE' ? snapshot.campaignControl.symbol : (affected.campaign?.symbol || affected.position?.symbol || clean(body.symbol, 32).toUpperCase() || null),
       magicNumber: action==='SET_EA_SCHEDULE' ? snapshot.campaignControl.magic : (affected.campaign?.magicNumber ?? null),
-      affectedCount: affected.count,
+      affectedCount: rc2?body.tickets.length:affected.count,
       createdAt,
       expiresAt: new Date(expiresAtMs).toISOString(),
       expiresAtMs,
       clientCommandId,
-      holdRequiredMs: definition.directManager ? 0 : definition.level >= 3 ? 1800 : 700,
+      holdRequiredMs: rc2 ? 1800 : definition.directManager ? 0 : definition.level >= 3 ? 1800 : 700,
+      receiverVersion:rc2?6101:null,
       usedAt: null,
       snapshotGeneratedAt: snapshot.generatedAt,
       accountState: {
@@ -232,7 +246,7 @@ export class WorldCommandCenterService {
       confirmationToken: token,
       clientCommandId,
       action,
-      label: action==='SET_EA_SCHEDULE'?'Apply '+(scheduleClock==='EASTERN'?'Eastern-time':'broker-time')+' weekly entry schedule':definition.label,
+      label: rc2?(action==='SET_STOP_ATR'?'DEMO · Tighten existing stops once':'DEMO · Trim selected add-ons only'):action==='SET_EA_SCHEDULE'?'Apply '+(scheduleClock==='EASTERN'?'Eastern-time':'broker-time')+' weekly entry schedule':definition.label,
       schedule: action==='SET_EA_SCHEDULE'?{clock:scheduleClock,masks:weeklyMasks,symbol:proposal.symbol,magicNumber:proposal.magicNumber}:null,
       safetyLevel: definition.level,
       scope: definition.scope,
@@ -249,7 +263,7 @@ export class WorldCommandCenterService {
         takeProfit: affected.campaign.takeProfit,
       } : null,
       position: affected.position || null,
-      affectedCount: affected.count,
+      affectedCount: rc2?body.tickets.length:affected.count,
       holdRequiredMs: proposal.holdRequiredMs,
       expiresAt: proposal.expiresAt,
       currentFloatingPL: proposal.accountState.floatingPL,
@@ -314,6 +328,10 @@ export class WorldCommandCenterService {
     if (proposal.action === 'CLOSE_POSITION' && !currentAffected.position) { const error = new Error('Position already closed or changed before confirmation. Refresh Command Core.'); error.statusCode = 409; throw error; }
     if (proposal.action === 'CLOSE_CAMPAIGN' && (!currentAffected.campaign || currentAffected.campaign.magicNumber == null || String(currentAffected.campaign.magicNumber) !== String(proposal.magicNumber))) { const error = new Error('Campaign targeting changed before confirmation. Review the live campaign again.'); error.statusCode = 409; throw error; }
 
+    if(proposal.receiverVersion===6101){
+      const c=current.campaignControl;
+      if(c?.managerOpsVersion!==6101||current.account?.demoVerified!==true||String(c.symbol)!==String(proposal.packet?.symbol)||Number(c.magic)!==Number(proposal.packet?.magicNumber))throw Object.assign(new Error('RC2 demo receiver changed after preview.'),{statusCode:409});
+    } else if(proposal.packet&&current.campaignControl?.managerOpsVersion===6101)throw Object.assign(new Error('Receiver changed to RC2 after preview.'),{statusCode:409});
     if (proposal.packet) campaignPacket(proposal.action, { ...proposal.packet, tickets: proposal.packet.tickets.split(',').filter(Boolean) }, current);
     if (proposal.action==='SET_EA_SCHEDULE' && (String(current.campaignControl?.symbol)!==String(proposal.symbol)||Number(current.campaignControl?.magic)!==Number(proposal.magicNumber)||!supportsScheduleClock(current.campaignControl,proposal.scheduleClock))) {const error=new Error('Bound schedule receiver changed before confirmation.');error.statusCode=409;throw error;}
     if (proposal.inFlight) { const error = new Error('Command is already being queued.'); error.statusCode = 409; throw error; }
