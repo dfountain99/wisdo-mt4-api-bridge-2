@@ -324,19 +324,34 @@ test('member experience unifies Reporter accounts, account onboarding, Academy r
   assert.equal(legacyEducation.status, 302);
   assert.equal(legacyEducation.headers.get('location'), '/app/education?bot=df-sauce-final-ai');
 
-  const commandCenter = await fetch(`${fixture.base}/app/command-center`, { headers: { ...headers, accept: 'text/html' } });
+  // Nexus V3 is the canonical Command Center, Calendar and Trades workspace.
+  const commandCenterRedirect = await fetch(`${fixture.base}/app/command-center`, { headers: { ...headers, accept: 'text/html' }, redirect: 'manual' });
+  assert.equal(commandCenterRedirect.status, 302);
+  assert.equal(commandCenterRedirect.headers.get('location'), '/app/calendar');
+
+  const commandCenter = await fetch(`${fixture.base}/app/calendar`, { headers: { ...headers, accept: 'text/html' } });
   const commandCenterHtml = await commandCenter.text();
   assert.equal(commandCenter.status, 200);
-  assert.match(commandCenterHtml, /Command Center/);
-  assert.match(commandCenterHtml, /window\.WISDO_PAGE="command-center"/);
+  assert.match(commandCenterHtml, /Nexus · Command Center/);
+  assert.match(commandCenterHtml, /window\.WISDO_PAGE="calendar"/);
+  assert.match(commandCenterHtml, /\/js\/calendar-nexus-v2\.js/);
+  assert.match(commandCenterHtml, /\/js\/nexus-v3\.js/);
+  assert.match(commandCenterHtml, /\/app\/nexus-v3\.css/);
+  assert.match(workspaceCode, /WisdoNexusV3\.mount/);
+  assert.match(workspaceCode, /startCampaignCommandCenter/);
 
   const appRoot = await fetch(`${fixture.base}/app`, { headers: { ...headers, accept: 'text/html' }, redirect: 'manual' });
   assert.equal(appRoot.status, 302);
-  assert.equal(appRoot.headers.get('location'), '/app/command-center');
+  assert.equal(appRoot.headers.get('location'), '/app/calendar');
 
-  const legacyCenter = await fetch(`${fixture.base}/member/command-center`, { headers: { ...headers, accept: 'text/html' }, redirect: 'manual' });
-  assert.equal(legacyCenter.status, 302);
-  assert.equal(legacyCenter.headers.get('location'), '/app/command-center');
+  const trades = await fetch(`${fixture.base}/app/trades`, { headers: { ...headers, accept: 'text/html' }, redirect: 'manual' });
+  assert.equal(trades.status, 302);
+  assert.equal(trades.headers.get('location'), '/app/calendar');
+
+  const legacyCenter = await fetch(`${fixture.base}/member/command-center`, { headers: { ...headers, accept: 'text/html' } });
+  assert.equal(legacyCenter.status, 200);
+  assert.equal(new URL(legacyCenter.url).pathname, '/app/calendar');
+  assert.match(await legacyCenter.text(), /window\.WISDO_PAGE="calendar"/);
 
   const protectedSource = await fetch(`${fixture.base}/academy/df-sauce-campaign-character.pine`);
   assert.equal(protectedSource.status, 404);
