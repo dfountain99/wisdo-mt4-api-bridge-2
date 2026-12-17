@@ -1091,14 +1091,41 @@ ${result.secret}`)}catch(error){status.className='form-status error';status.text
       }catch(error){toast('Operations unavailable: '+error.message,'error');}
     };
     let living=null;
-    const v3=window.WisdoNexusV3.mount({top:document.querySelector('#nexus-v3-top'),studio:document.querySelector('#nexus-v3-studio'),api,ledger,accountId,readAccountId:selectedAccountId,zone,openOperations,notify:toast,onOverview:info=>living?.overview(info),onAskPrism:()=>living?.focus()});
-    living=window.WisdoLivingNexus.mount({container:document.querySelector('#living-nexus'),ledger,accountId,readAccountId:selectedAccountId,userId:window.WISDO_USER?.id,api,zone,notify:toast,onActivity:value=>v3.activity(value),goTo:key=>document.querySelector(key==='weights'?'.nx3-weights':'#calendar-v2-mount')?.scrollIntoView({behavior:'smooth',block:'start'})});
+    const v3=window.WisdoNexusV3.mount({top:document.querySelector('#nexus-v3-top'),studio:document.querySelector('#nexus-v3-studio'),api,ledger,accountId,readAccountId:selectedAccountId,zone,openOperations,notify:toast,onOverview:info=>living?.overview(info),onAskPrism:()=>{setView('intelligence');living?.focus();}});
+    living=window.WisdoLivingNexus.mount({container:document.querySelector('#living-nexus'),ledger,accountId,readAccountId:selectedAccountId,userId:window.WISDO_USER?.id,api,zone,notify:toast,onActivity:value=>v3.activity(value),goTo:key=>{setView(key==='weights'?'command':'calendar');document.querySelector(key==='weights'?'.nx3-weights':'#calendar-v2-mount')?.scrollIntoView({behavior:'smooth',block:'start'});}});
     const calendar=window.WisdoCalendarNexus.mount({container:document.querySelector('#calendar-v2-mount'),api,ledger,accountId,readAccountId:selectedAccountId,getLocalItems:()=>calendarItems,selectDay:day=>{v3.selectDay(day);living.selectDay(day);},refreshLedger:loadLedger,onLedgerUpdated:next=>{ledger=next;v3.update(next);living.update(next);onCompoundLedgerUpdated(next);},createLocal:async form=>{
       const date=form.date;if(!date)throw new Error('Choose a valid date.');
       if(new Date(form.end)<=new Date(form.start))throw new Error('End must follow start.');
       const response=await api('/api/v2/calendar/items',{method:'POST',body:JSON.stringify({date,title:form.title,body:form.description,type:['event','note','lesson','goal'].includes(form.localType)?form.localType:'event',audience:'private',startsAt:form.start,endsAt:form.end,reminder:form.reminder===''?null:Number(form.reminder)})});
       calendarItems.push(response.item);return response.item;
     },onPrivacy:enabled=>{v3.privacy(enabled);setCompoundPrivacy(enabled);living.privacy(enabled);},notify:toast});
+    // CHRONOS keeps each existing engine mounted; navigation only changes visibility.
+    const chronos=root().querySelector('.nexus-v3-workspace');
+    const nav=document.createElement('nav');
+    nav.className='chronos-nav';
+    nav.setAttribute('aria-label','CHRONOS workspace');
+    const views={overview:['.nx3-trajectory','.nx2-main'],calendar:['.nx2-main'],command:['.nx3-trajectory','.nx3-weights','.nx2-control','.nx2-ledger'],growth:['.nx3-trajectory','#compound-tracker'],intelligence:['#living-nexus','#nexus-v3-studio'],all:['.nx3-trajectory','.nx3-weights','.nx2-control','.nx2-main','.nx2-ledger','#compound-tracker','#living-nexus','#nexus-v3-studio']};
+    const labels={overview:'Overview',calendar:'Calendar',command:'Live Command',growth:'Growth',intelligence:'Intelligence',all:'All modules'};
+    nav.innerHTML='<div class="chronos-brand"><small>WISDO / CHRONOS OS</small><strong>Time · Capital · Intelligence</strong></div><div class="chronos-tabs">'+Object.keys(views).map(k=>'<button type="button" data-chronos-view="'+k+'" aria-pressed="false">'+labels[k]+'</button>').join('')+'</div>';
+    chronos.prepend(nav);
+    const modules=views.all.map(selector=>[selector,chronos.querySelector(selector)]).filter(([,node])=>node);
+    const setView=key=>{
+      if(!Object.prototype.hasOwnProperty.call(views,key))return;
+      modules.forEach(([selector,node])=>node.classList.toggle('chronos-hidden',!views[key].includes(selector)));
+      nav.querySelectorAll('[data-chronos-view]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.chronosView===key)));
+      chronos.dataset.chronosView=key;
+    };
+    nav.addEventListener('click',event=>{const button=event.target.closest('[data-chronos-view]');if(button)setView(button.dataset.chronosView);});
+    const reveal=event=>{
+      const target=event.target.closest('a,button');
+      if(!target)return;
+      if(target.getAttribute('href')==='#compound-tracker')setView('growth');
+      else if(target.dataset.nxAction==='replay')setView('intelligence');
+      else if(target.closest('.nx3-prism'))setView('intelligence');
+      else if(target.closest('#living-nexus')&&target.dataset.nxl==='weights')setView('command');
+    };
+    chronos.addEventListener('click',reveal,true);
+    setView(location.hash==='#compound-tracker'?'growth':'overview');
     nexusCalendarCleanup=()=>{compoundDisposed=true;compoundGeneration++;calendar.destroy();living.destroy();v3.destroy();campaignCleanup?.();campaignCleanup=null;};
     renderCompound();
     if(location.hash==='#compound-tracker')document.querySelector('#compound-tracker')?.scrollIntoView();
