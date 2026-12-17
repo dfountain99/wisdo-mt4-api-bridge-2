@@ -1064,7 +1064,7 @@ ${result.secret}`)}catch(error){status.className='form-status error';status.text
     try{ledger=await loadLedger();}catch(error){ledgerError=error.message;}
     try{calendarItems=(await api('/api/v2/calendar/items')).items||[];}catch{}
     if(selectedAccountId()!==accountId)return;
-    root().innerHTML='<div class="nexus-v3-workspace calendar-nexus nx2-active"><section id="nexus-v3-top"></section><section id="calendar-v2-mount"></section><section id="compound-tracker" class="nx3-panel nx3-compound"><div id="nexus-compound-content" aria-live="polite"><p>Loading Compound Tracker…</p></div><p id="nexus-compound-private" hidden>Compound Tracker hidden by privacy mode.</p></section><section id="nexus-v3-studio"></section></div>';
+    root().innerHTML='<div class="nexus-v3-workspace calendar-nexus nx2-active"><section id="nexus-v3-top"></section><section id="living-nexus"></section><section id="calendar-v2-mount"></section><section id="compound-tracker" class="nx3-panel nx3-compound"><div id="nexus-compound-content" aria-live="polite"><p>Loading Compound Tracker…</p></div><p id="nexus-compound-private" hidden>Compound Tracker hidden by privacy mode.</p></section><section id="nexus-v3-studio"></section></div>';
     const compoundMount=document.querySelector('#nexus-compound-content'), compoundPrivate=document.querySelector('#nexus-compound-private');
     let compoundDisposed=false, compoundPrivacy=false, compoundScope=accountId ? `account:${accountId}` : 'portfolio', compoundPeriod=null;
     const compoundParams=new URLSearchParams(location.search);
@@ -1090,14 +1090,16 @@ ${result.secret}`)}catch(error){status.className='form-status error';status.text
         campaignCleanup=()=>runtime.stop();
       }catch(error){toast('Operations unavailable: '+error.message,'error');}
     };
-    const v3=window.WisdoNexusV3.mount({top:document.querySelector('#nexus-v3-top'),studio:document.querySelector('#nexus-v3-studio'),api,ledger,accountId,readAccountId:selectedAccountId,zone,openOperations,notify:toast});
-    const calendar=window.WisdoCalendarNexus.mount({container:document.querySelector('#calendar-v2-mount'),api,ledger,accountId,readAccountId:selectedAccountId,getLocalItems:()=>calendarItems,selectDay:day=>v3.selectDay(day),refreshLedger:loadLedger,onLedgerUpdated:next=>{ledger=next;v3.update(next);onCompoundLedgerUpdated(next);},createLocal:async form=>{
+    let living=null;
+    const v3=window.WisdoNexusV3.mount({top:document.querySelector('#nexus-v3-top'),studio:document.querySelector('#nexus-v3-studio'),api,ledger,accountId,readAccountId:selectedAccountId,zone,openOperations,notify:toast,onOverview:info=>living?.overview(info),onAskPrism:()=>living?.focus()});
+    living=window.WisdoLivingNexus.mount({container:document.querySelector('#living-nexus'),ledger,accountId,readAccountId:selectedAccountId,userId:window.WISDO_USER?.id,api,zone,notify:toast,onActivity:value=>v3.activity(value),goTo:key=>document.querySelector(key==='weights'?'.nx3-weights':'#calendar-v2-mount')?.scrollIntoView({behavior:'smooth',block:'start'})});
+    const calendar=window.WisdoCalendarNexus.mount({container:document.querySelector('#calendar-v2-mount'),api,ledger,accountId,readAccountId:selectedAccountId,getLocalItems:()=>calendarItems,selectDay:day=>{v3.selectDay(day);living.selectDay(day);},refreshLedger:loadLedger,onLedgerUpdated:next=>{ledger=next;v3.update(next);living.update(next);onCompoundLedgerUpdated(next);},createLocal:async form=>{
       const date=form.date;if(!date)throw new Error('Choose a valid date.');
       if(new Date(form.end)<=new Date(form.start))throw new Error('End must follow start.');
       const response=await api('/api/v2/calendar/items',{method:'POST',body:JSON.stringify({date,title:form.title,body:form.description,type:['event','note','lesson','goal'].includes(form.localType)?form.localType:'event',audience:'private',startsAt:form.start,endsAt:form.end,reminder:form.reminder===''?null:Number(form.reminder)})});
       calendarItems.push(response.item);return response.item;
-    },onPrivacy:enabled=>{v3.privacy(enabled);setCompoundPrivacy(enabled);},notify:toast});
-    nexusCalendarCleanup=()=>{compoundDisposed=true;compoundGeneration++;calendar.destroy();v3.destroy();campaignCleanup?.();campaignCleanup=null;};
+    },onPrivacy:enabled=>{v3.privacy(enabled);setCompoundPrivacy(enabled);living.privacy(enabled);},notify:toast});
+    nexusCalendarCleanup=()=>{compoundDisposed=true;compoundGeneration++;calendar.destroy();living.destroy();v3.destroy();campaignCleanup?.();campaignCleanup=null;};
     renderCompound();
     if(location.hash==='#compound-tracker')document.querySelector('#compound-tracker')?.scrollIntoView();
     if(ledgerError)toast('Calendar ledger unavailable: '+ledgerError,'error',7000);
