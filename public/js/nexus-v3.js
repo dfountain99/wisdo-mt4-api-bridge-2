@@ -12,7 +12,7 @@
     const color=!valid?'#64748b':fill>=80?'#fb7185':fill>=50?'#fbbf24':'#5eead4';
     return '<svg viewBox="0 0 100 100" class="nx3-gauge" role="img" aria-label="'+esc(label+': '+(valid?fmt(value):'unknown'))+'"><circle cx="50" cy="50" r="41" fill="none" stroke="#223b4e" stroke-width="8"/><circle cx="50" cy="50" r="41" fill="none" stroke="'+color+'" stroke-width="8" stroke-linecap="round" pathLength="100" stroke-dasharray="'+fill+' 100" transform="rotate(-90 50 50)"/><text x="50" y="51" dominant-baseline="middle" text-anchor="middle" fill="currentColor" font-size="25" font-weight="700">'+(valid?esc(fmt(value)):'—')+'</text><text x="50" y="70" text-anchor="middle" fill="#90aabd" font-size="9">'+esc(label)+'</text></svg>';
   };
-  function mount({top,studio,api,ledger,accountId,readAccountId,zone,openOperations,notify}){
+  function mount({top,studio,api,ledger,accountId,readAccountId,zone,openOperations,notify,onOverview,onAskPrism}){
     let data=ledger,day=dayKey(new Date()),period='7d',info=null,privateMode=false,disposed=false,loading=false,pending=false,closeUncertain=false,requestVersion=0,overviewStatus='',candleStatus='',candles=[],symbol='',candleKey='',candleVersion=0,candleSource='',press=null,prismMode='roam',prismTimer=null,holdTimer=null,holdIntent=null,prismPos=0,activeRequestId=null;
     const budgets={loss:'',margin:'',stop:''};
     const scope=()=>!!accountId&&String(readAccountId())===String(accountId)&&!disposed;
@@ -22,14 +22,14 @@
       try{return cur?new Intl.NumberFormat(undefined,{style:'currency',currency:cur,maximumFractionDigits:2}).format(+v):Number(v).toLocaleString(undefined,{maximumFractionDigits:2})+' acct.';}catch{return Number(v).toLocaleString()+' acct.';}
     };
     const $=q=>top.querySelector(q),s$=q=>studio.querySelector(q);
-    top.innerHTML=`<header class="nx3-hero"><div><div class="nx3-kicker"><i></i> WISDO NEXUS V3</div><h1>Living Command Center</h1><p>Monitor your account, manage positions and review recorded performance.</p></div><div class="nx3-nav"><button type="button" data-nx3="ops">Advanced operations ↗</button><a href="/app/dashboard">Culture Lane</a><a href="#compound-tracker">Compound Tracker</a><a href="#calendar-v2-mount">Calendar ↓</a></div></header>
+    top.innerHTML=`<header class="nx3-hero"><div><div class="nx3-kicker"><i></i> WISDO NEXUS V5</div><h1>Living Command Center</h1><p>Monitor your account, manage positions and review recorded performance.</p></div><div class="nx3-nav"><button type="button" data-nx3="ops">Advanced operations ↗</button><a href="/app/dashboard">Culture Lane</a><a href="#compound-tracker">Compound Tracker</a><a href="#living-nexus">Living Capital OS</a><a href="#calendar-v2-mount">Calendar ↓</a></div></header>
       <section class="nx3-panel nx3-trajectory"><div class="nx3-head"><div><small>OBSERVED ACCOUNT TELEMETRY</small><h2>Live balance &amp; equity</h2></div><div class="nx3-period" data-nx3-period>${['1d','7d','30d','90d','all'].map(p=>'<button type="button" data-period="'+p+'" aria-pressed="'+(p===period)+'">'+p.toUpperCase()+'</button>').join('')}</div></div><div data-nx3-metrics></div><div data-nx3-chart class="nx3-chart"></div><div data-nx3-inspect></div><p data-nx3-coverage class="nx3-meta"></p></section>
       <section class="nx3-panel nx3-weights"><div class="nx3-head"><div><small>ACCOUNT EXPOSURE</small><h2>Trade Weight Engine</h2><p>One deliberate hold closes one verified ticket, never the whole symbol.</p></div><div class="nx3-nav"><button type="button" data-nx3="budget">Trade-weight settings</button></div></div>
       <div class="nx3-budget" data-nx3-budget hidden><label>Gross floating loss budget (% balance)<input type="number" min=".01" max="100" step=".1" data-budget="loss" placeholder="Set budget"></label><label>Margin budget (% equity)<input type="number" min=".01" max="100" step=".1" data-budget="margin" placeholder="Set budget"></label><label>Remaining stop exposure budget (% balance)<input type="number" min=".01" max="100" step=".1" data-budget="stop" placeholder="Set budget"></label><button type="button" data-nx3="apply-budget">Apply session budgets</button><p>50% loss · 30% margin · 20% remaining stop exposure. A composite score needs measured data and all three budgets. These settings only affect visualization.</p></div>
       <div data-nx3-account-pressure></div><div class="nx3-gauges" data-nx3-gauges></div><p class="nx3-meta" data-nx3-pressure-status role="status" aria-live="polite"></p></section>
       <dialog class="nx3-dialog" data-nx3-hold-dialog><div class="nx3-head"><h2>Close one position</h2><button type="button" data-nx3="cancel-hold" aria-label="Cancel">×</button></div><p data-nx3-hold-target></p><label>Choose exact open ticket<select data-nx3-ticket></select></label><div data-nx3-ticket-details></div><p class="nx3-meta">A close realizes the current result and changes exposure; it does not recover floating losses. A copied leader trade may propagate matching closes using your existing copier rules.</p><button type="button" class="nx3-hold-button" data-nx3-hold-confirm>Hold 2 seconds to confirm</button><button type="button" data-nx3="keyboard-confirm">Accessible confirmation</button><p role="status" data-nx3-hold-status></p></dialog>`;
     studio.innerHTML=`<section class="nx3-panel nx3-studio"><div class="nx3-head"><div><small>TRADE INTELLIGENCE STUDIO</small><h2>Recorded campaign review</h2><p>Inspect actual execution timestamps, ticket outcomes and provider candles.</p></div><div class="nx3-review-select"><label>Symbol <select data-nx3-symbol></select></label><button type="button" data-nx3-candles>Load real candles</button></div></div><div data-nx3-review></div><div class="nx3-candle-area" data-nx3-candlechart></div><p class="nx3-meta" data-nx3-candlestatus role="status"></p><div data-nx3-timeline></div></section>`;
-    const prism=document.createElement('aside');prism.className='nx3-prism';prism.innerHTML='<button type="button" class="nx3-prism-body" aria-label="PRISM companion"><img src="/app/world/command/aether-prism-character-v1.png" alt="PRISM"><span data-prism-mood>SENTINEL</span></button><div class="nx3-prism-pop" hidden><strong>PRISM · Observer</strong><p data-prism-text></p><div class="nx3-nav"><button type="button" data-prism="speak">Speak</button><button type="button" data-prism="focus">Show gauges</button><button type="button" data-prism="dock">Dock</button><button type="button" data-prism="hide">Minimize</button></div></div>';document.body.appendChild(prism);
+    const prism=document.createElement('aside');prism.className='nx3-prism';prism.innerHTML='<button type="button" class="nx3-prism-body" aria-label="PRISM companion"><img src="/app/world/command/aether-prism-character-v1.png" alt="PRISM"><span data-prism-mood>SENTINEL</span></button><div class="nx3-prism-pop" hidden><strong>PRISM · Observer</strong><p data-prism-text></p><div class="nx3-nav"><button type="button" data-prism="ask">Ask PRISM</button><button type="button" data-prism="speak">Speak</button><button type="button" data-prism="focus">Show gauges</button><button type="button" data-prism="dock">Dock</button><button type="button" data-prism="hide">Minimize</button></div></div>';document.body.appendChild(prism);
     function prismMessage(){
       if(!scope())return 'Select a connected account.';
       if(!info?.pressure?.fresh)return 'Reporter not verified as fresh. I will observe until new account telemetry arrives.';
@@ -40,7 +40,7 @@
     function updatePrism(){
       if(disposed)return;const risky=info?.pressure?.symbols?.some(t=>t.grossLoss>0);
       prism.dataset.mood=!scope()||!info?.pressure?.fresh?'offline':risky?'guardian':'sentinel';
-      prism.querySelector('[data-prism-mood]').textContent=prism.dataset.mood.toUpperCase();
+      prism.querySelector('[data-prism-mood]').textContent=['thinking','speaking'].includes(prism.dataset.activity)?prism.dataset.activity.toUpperCase():prism.dataset.mood.toUpperCase();
       prism.querySelector('[data-prism-text]').textContent=prismMessage();
     }
     const reduced=matchMedia('(prefers-reduced-motion: reduce)');
@@ -57,6 +57,7 @@
     prism.querySelector('.nx3-prism-body').onclick=()=>{prism.classList.remove('nx3-minimized');const pop=prism.querySelector('.nx3-prism-pop');pop.hidden=!pop.hidden;updatePrism();};
     prism.addEventListener('click',e=>{
       const act=e.target.closest('[data-prism]')?.dataset.prism;if(!act)return;
+      if(act==='ask'){prism.querySelector('.nx3-prism-pop').hidden=true;onAskPrism?.();}
       if(act==='speak'&&'speechSynthesis'in window){window.speechSynthesis.cancel();window.speechSynthesis.speak(new SpeechSynthesisUtterance(prismMessage()));}
       if(act==='focus')$('.nx3-weights').scrollIntoView({behavior:reduced.matches?'auto':'smooth'});
       if(act==='dock'){prismMode=prismMode==='dock'?'roam':'dock';Object.assign(prism.style,{top:'auto',left:'auto',right:'18px',bottom:'24px'});e.target.textContent=prismMode==='dock'?'Roam':'Dock';}
@@ -102,10 +103,10 @@
         const args={account_id:accountId,time_zone:zone,period,loss_budget:budgets.loss,margin_budget:budgets.margin,stop_budget:budgets.stop};
         const result=await api('/api/v3/nexus/overview?'+new URLSearchParams(args),{},18000);
         if(!scope()||version!==requestVersion)return;
-        info=result;overviewStatus='';if(result.hold?.pending&&result.hold.requestId===activeRequestId)closeUncertain=false;
+        info=result;onOverview?.(result);overviewStatus='';if(result.hold?.pending&&result.hold.requestId===activeRequestId)closeUncertain=false;
         else if(result.hold&&result.hold.requestId===activeRequestId&&['completed','closed','failed','expired','cancelled','canceled'].includes(result.hold.status))closeUncertain=false;
         renderChart();renderPressure();renderReview();updatePrism();
-      }catch(e){if(!disposed){overviewStatus=e.message;info=null;renderChart();renderPressure();updatePrism();}}finally{loading=false;}
+      }catch(e){if(!disposed){overviewStatus=e.message;info=null;onOverview?.(null);renderChart();renderPressure();updatePrism();}}finally{loading=false;}
     }
     function cancelPress(){if(holdTimer)clearTimeout(holdTimer);holdTimer=null;if(press?.button)press.button.classList.remove('holding');press=null;}
     function openHold(sym){
@@ -186,7 +187,7 @@
     renderChart();renderPressure();renderReview();updatePrism();refresh();
     const timer=setInterval(()=>{if(!top.isConnected){destroy();return;}if(!document.hidden&&!press&&!$('[data-nx3-hold-dialog]').open)refresh();},15000);
     function destroy(){if(disposed)return;disposed=true;cancelPress();clearInterval(timer);clearInterval(prismTimer);window.removeEventListener('blur',cancelPress);window.removeEventListener('pointerup',cancelPress,true);window.removeEventListener('pointercancel',cancelPress,true);prism.remove();candleVersion++;}
-    return {selectDay(v){if(day!==v){day=v;candleKey='';candleVersion++;}renderReview();},update(next){data=next;renderReview();},privacy(value){privateMode=!!value;renderChart();renderPressure();renderReview();updatePrism();},destroy};
+    return {activity(value){if(disposed)return;prism.dataset.activity=['thinking','speaking'].includes(value)?value:'observer';const mood=prism.querySelector('[data-prism-mood]');if(value==='thinking'||value==='speaking')mood.textContent=value.toUpperCase();else updatePrism();},selectDay(v){if(day!==v){day=v;candleKey='';candleVersion++;}renderReview();},update(next){data=next;renderReview();},privacy(value){privateMode=!!value;renderChart();renderPressure();renderReview();updatePrism();},destroy};
   }
   window.WisdoNexusV3={mount};
 })();
