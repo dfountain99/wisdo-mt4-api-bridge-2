@@ -184,6 +184,23 @@ function markPoolError(entry, error) {
   entry.circuitOpenUntil = Date.now() + Math.min(60000, base * Math.max(1, Math.min(entry.failures, 6)));
 }
 
+// pg-pool handles socket errors on idle clients, but removes that handler
+// while a client is checked out. A disconnect between transaction queries
+// must not become an unhandled EventEmitter error and terminate the API.
+export function attachPostgresPoolErrorHandlers(pool, onError) {
+  pool.on('error', onError);
+  pool.on('acquire', (client) => {
+    // Defensive removal also makes repeated acquisition idempotent.
+    client.removeListener('error', onError);
+    client.on('error', onError);
+  });
+  pool.on('release', (_error, client) => {
+    // pg-pool restores its idle handler before emitting release.
+    client.removeListener('error', onError);
+  });
+  pool.on('remove', (client) => client.removeListener('error', onError));
+}
+
 async function createPool(entry) {
   const pg = await import('pg').catch(() => null);
   if (!pg) throw new Error('Postgres persistence requires the pg package.');
@@ -201,8 +218,9 @@ async function createPool(entry) {
     keepAlive: true,
     allowExitOnIdle: false,
   });
-  pool.on('error', (error) => markPoolError(entry, error));
-  await withTimeout(pool.query(`
+  attachPostgresPoolErrorHandlers(pool, (error) => markPoolError(entry, error));
+  try {
+    await withTimeout(pool.query(`
     create table if not exists wisdo_state_sections (
       namespace text not null,
       section text not null,
@@ -211,13 +229,19 @@ async function createPool(entry) {
       updated_at timestamptz not null default now(),
       primary key(namespace, section)
     )
-  `), queryTimeout, 'WISDO state schema check');
-  await withTimeout(
-    pool.query('create index if not exists wisdo_state_sections_updated_idx on wisdo_state_sections(updated_at desc)'),
-    queryTimeout,
-    'WISDO state index check',
-  );
-  return pool;
+    `), queryTimeout, 'WISDO state schema check');
+    await withTimeout(
+      pool.query('create index if not exists wisdo_state_sections_updated_idx on wisdo_state_sections(updated_at desc)'),
+      queryTimeout,
+      'WISDO state index check',
+    );
+    return pool;
+  } catch (error) {
+    // Do not leak an unregistered pool after a failed schema check.
+    // Ending it also drains its already bounded in-flight queries.
+    void pool.end().catch(() => undefined);
+    throw error;
+  }
 }
 
 async function getSharedPool(databaseUrl, ssl) {
