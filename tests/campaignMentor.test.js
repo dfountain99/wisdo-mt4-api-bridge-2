@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import {sanitizeMentorContext,deterministicMentor,registerCampaignMentorRoutes} from '../server/campaignMentorRoutes.js';
 function fixture({id='member',env={},fetchImpl=()=>{throw Error('unexpected network')}}={}){
  let handler;
- registerCampaignMentorRoutes({post(path,fn){assert.equal(path,'/api/wisdo/campaign-mentor/explain');handler=fn;}},{currentUserId:()=>id,env,fetchImpl});
+ registerCampaignMentorRoutes({get(path){assert.equal(path,'/api/wisdo/campaign-mentor/gold-feed');},post(path,fn){assert.equal(path,'/api/wisdo/campaign-mentor/explain');handler=fn;}},{currentUserId:()=>id,env,fetchImpl});
  return async(body={},site='same-origin',json=true)=>{
   const res={code:200,set(){},status(n){this.code=n;return this;},json(data){this.data=data;return this;}};
   await handler({body,get:()=>site,is:()=>json},res);return res;
