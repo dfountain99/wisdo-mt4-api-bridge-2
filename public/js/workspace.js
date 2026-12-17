@@ -920,20 +920,37 @@ ${result.secret}`)}catch(error){status.className='form-status error';status.text
     document.querySelector('#coach-preferences').onsubmit = async (event) => { event.preventDefault(); const data = new FormData(event.currentTarget); await api('/api/v2/wisdo/coach/preferences', { method: 'PUT', body: JSON.stringify({ enabled: data.has('enabled'), email: data.has('email'), sms: data.has('sms'), discordDm: data.has('discordDm'), minimumSeverity: data.get('minimumSeverity') }) }); toast('WISDO coach preferences saved'); drawLaneIntelligence(); };
   }
 
-  async function drawCompoundTracker() {
+  const compoundRenderVersions=new WeakMap();
+  async function drawCompoundTracker({ target = root(), defaultScope = 'portfolio', isCurrent = () => true, setScope = null, setPeriod = null, requestedScopeOverride = null, requestedPeriodOverride = null } = {}) {
+    const revision=(compoundRenderVersions.get(target)||0)+1;compoundRenderVersions.set(target,revision);
+    const valid=()=>isCurrent()&&target.isConnected&&compoundRenderVersions.get(target)===revision;
+    const expanded = target.querySelector('#compound-analytics')?.open || false;
+    const rerender = () => {
+      if(!valid())return;
+      const options={target,defaultScope,isCurrent,setScope,setPeriod,requestedScopeOverride:target.querySelector('#compound-scope')?.value || requestedScopeOverride,requestedPeriodOverride:target.querySelector('#compound-period')?.value || requestedPeriodOverride};
+      return drawCompoundTracker(options);
+    };
+    target.inert=true;target.setAttribute('aria-busy','true');
+    try {
     const params = new URLSearchParams(location.search);
     const lanes = await loadCultureLanes().catch(() => []);
-    const requestedScope = params.get('scope') || 'portfolio';
-    const period = ['today', '7d', '30d', '90d', 'year', 'all'].includes(params.get('period')) ? params.get('period') : '30d';
+    const requestedScope = requestedScopeOverride || params.get('scope') || defaultScope;
+    const requestedPeriod = requestedPeriodOverride || params.get('period');
+    const period = ['today', '7d', '30d', '90d', 'year', 'all'].includes(requestedPeriod) ? requestedPeriod : '30d';
     const validScopes = new Set(['portfolio', ...lanes.map((lane) => `lane:${lane.laneId}`), ...accounts.map((account) => `account:${account.id}`)]);
-    const scope = validScopes.has(requestedScope) ? requestedScope : 'portfolio';
+    const scope = validScopes.has(requestedScope) ? requestedScope : validScopes.has(defaultScope) ? defaultScope : 'portfolio';
     const laneId = scope.startsWith('lane:') ? scope.slice(5) : '';
     const accountId = scope.startsWith('account:') ? scope.slice(8) : '';
     const query = new URLSearchParams({ period, limit: '100' });
     if (laneId) query.set('lane_id', laneId);
     if (accountId) query.set('account_id', accountId);
     const response = await api(`/api/v2/trades/compound-report?${query}`);
+    if (!valid()) return;
     const report = response.report || {};
+    const multiAccount = Number(report.accountCount || 0) > 1;
+    const hasRecorded = report.dataSource !== 'waiting_for_mt4_history' && Number(report.accountCount || 0) > 0;
+    // Values are reported in account units; a multi-account aggregate is not FX-converted.
+    const money = value => new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(value || 0));
     const selected = report.selected || {};
     const goals = report.goals || {};
     const gauges = report.gauges || {};
@@ -944,42 +961,65 @@ ${result.secret}`)}catch(error){status.className='form-status error';status.text
       ...accounts.map((account) => `<option value="account:${html(account.id)}" ${scope === `account:${account.id}` ? 'selected' : ''}>Account · ${html(account.nickname || account.account_number || account.id)}</option>`),
     ].join('');
     const scopeLabel = scope === 'portfolio' ? 'All connected accounts' : scope.startsWith('lane:') ? lanes.find((lane) => lane.laneId === laneId)?.name || laneId : accounts.find((account) => String(account.id) === String(accountId))?.nickname || accounts.find((account) => String(account.id) === String(accountId))?.account_number || accountId;
-    root().innerHTML = `<div class="workspace-heading"><div><span class="eyebrow">Persistent compounding intelligence</span><h1>Compound Tracker</h1><p class="muted">Complete results for ${html(scopeLabel)}: realized and floating performance, drawdown, expectancy, streaks, symbol/account attribution, goals, MT4 close confirmations, and trade-level history.</p></div><div class="actions"><a class="btn danger" href="/app/trades">Open Trade Controls</a><button class="btn ghost" id="export-compound">Export visible trades</button><button class="btn ghost" id="refresh-trackers">Refresh</button></div></div>
-      <section class="card"><div class="grid3"><label>Scope<select class="input" id="compound-scope">${scopeOptions}</select></label><label>Period<select class="input" id="compound-period"><option value="today" ${period === 'today' ? 'selected' : ''}>Today</option><option value="7d" ${period === '7d' ? 'selected' : ''}>7 days</option><option value="30d" ${period === '30d' ? 'selected' : ''}>30 days</option><option value="90d" ${period === '90d' ? 'selected' : ''}>90 days</option><option value="year" ${period === 'year' ? 'selected' : ''}>1 year</option><option value="all" ${period === 'all' ? 'selected' : ''}>All time</option></select></label><div><small>Data source</small><strong>${html(report.dataSource || 'waiting')}</strong><p class="muted">${Number(report.connectedAccountCount || 0)}/${Number(report.accountCount || 0)} account(s) reporting</p></div></div></section>
+    const goalRail = (label, pnl, amount) => {
+      const realized = Number(pnl || 0), goal = Number(amount || 0);
+      const available = hasRecorded && goal > 0;
+      const percent = available ? realized / goal * 100 : 0;
+      const fill = Math.max(0, Math.min(100, percent));
+      const state = !hasRecorded ? 'Awaiting recorded results' : goal <= 0 ? 'No target set' : percent >= 100 ? 'Target reached' : realized < 0 ? 'Below zero' : 'In progress';
+      return `<article class="nx3-goal-rail" data-state="${available && percent >= 100 ? 'reached' : realized < 0 && hasRecorded ? 'negative' : 'normal'}"><div><b>${label}</b><span>${state}</span></div><strong>${hasRecorded ? money(realized) : '—'} <small>/ ${goal > 0 ? money(goal) : '—'}</small></strong><progress max="100" value="${fill}" aria-label="${label} realized target progress"></progress><div><span>${available ? percent.toFixed(1)+'%' : '—'}</span><span>${available ? percent >= 100 ? 'Above target '+money(realized-goal) : 'Remaining '+money(goal-realized) : !hasRecorded ? 'Awaiting data' : 'Set a target below'}</span></div></article>`;
+    };
+    target.innerHTML = `<div class="workspace-heading"><div><h2>Compound Tracker</h2><p class="muted">${html(scopeLabel)} · recorded realized progress and execution receipts</p></div><div class="actions"><a class="btn ghost" href="#calendar-v2-mount">Trade controls ↑</a><button class="btn ghost" id="export-compound">Export visible trades</button><button class="btn ghost" id="refresh-trackers">Refresh</button></div></div><p class="nx3-meta" id="compound-refresh-note" role="status"></p>
+      <section class="card"><div class="grid3"><label>Scope<select class="input" id="compound-scope">${scopeOptions}</select></label><label>Period<select class="input" id="compound-period"><option value="today" ${period === 'today' ? 'selected' : ''}>Today</option><option value="7d" ${period === '7d' ? 'selected' : ''}>7 days</option><option value="30d" ${period === '30d' ? 'selected' : ''}>30 days</option><option value="90d" ${period === '90d' ? 'selected' : ''}>90 days</option><option value="year" ${period === 'year' ? 'selected' : ''}>1 year</option><option value="all" ${period === 'all' ? 'selected' : ''}>All time</option></select></label><div><small>Data source</small><strong>${hasRecorded ? 'Recorded MT4 data' : 'Waiting for history'}</strong><p class="muted">${Number(report.connectedAccountCount || 0)}/${Number(report.accountCount || 0)} account(s) reporting · ${html(report.generatedAt ? new Date(report.generatedAt).toLocaleString() : '—')}</p></div></div></section>
+      <p class="nx3-meta">Amounts are in reported account units, not converted to a common currency. ${multiAccount ? 'Multi-account amounts are raw sums; select a single account for meaningful equity drawdown.' : ''} Recorded history may be incomplete; zero is not proof of no profit or loss.</p>
+      <section class="card" style="margin-top:18px"><div class="card-head"><div><h3>Realized profit goals</h3><p class="muted">Today uses server day; weekly and monthly are rolling 7 / 30 days. Targets are tracking only, not orders.</p></div><button class="btn primary" id="save-compound-goals">Save Goals</button></div><div class="nx3-goal-grid">${goalRail('Today',report.today?.pnl,goals.dailyTargetAmount)}${goalRail('Last 7 days',report.weekly?.pnl,goals.weeklyTargetAmount)}${goalRail('Last 30 days',report.monthly?.pnl,goals.monthlyTargetAmount)}</div><div class="grid3 nx3-goal-inputs"><label>Daily amount goal<input class="input" id="daily-compound-goal" type="number" min="0" step="0.01" value="${Number(goals.dailyTargetAmount || 0)}"></label><label>7-day amount goal<input class="input" id="weekly-compound-goal" type="number" min="0" step="0.01" value="${Number(goals.weeklyTargetAmount || 0)}"></label><label>30-day amount goal<input class="input" id="monthly-compound-goal" type="number" min="0" step="0.01" value="${Number(goals.monthlyTargetAmount || 0)}"></label></div>${goals.inheritedHarvestGoal ? `<p class="muted">This lane also has Harvest ${goals.inheritedHarvestGoal.enabled ? 'armed' : 'disabled'}: ${html(goals.inheritedHarvestGoal.goalType)} ${Number(goals.inheritedHarvestGoal.goalValue || 0)}.</p>` : ''}</section>
+      <details class="nx3-compound-details" id="compound-analytics" ${expanded ? 'open' : ''}><summary>Detailed analytics &amp; execution ledger</summary>
       <section class="grid4" style="margin-top:18px"><div class="card"><small>Combined balance</small><div class="metric">${money(report.balance)}</div></div><div class="card"><small>Combined equity</small><div class="metric">${money(report.equity)}</div></div><div class="card"><small>Selected realized P/L</small><div class="metric ${Number(selected.pnl || 0) >= 0 ? 'green' : 'red'}">${money(selected.pnl)}</div><small>${Number(report.returnPercent || 0).toFixed(2)}% of current balance</small></div><div class="card"><small>Floating P/L</small><div class="metric ${Number(report.floatingPnl || 0) >= 0 ? 'green' : 'red'}">${money(report.floatingPnl)}</div><small>${Number(report.openTradeCount || 0)} open position(s)</small></div></section>
-      <section class="grid4" style="margin-top:18px">${gaugeCard('Win rate', gauges.winRate || 0, { suffix: '%' })}${gaugeCard('Profit factor', gauges.profitFactor || 0, { max: 5 })}${gaugeCard('Risk pressure', gauges.riskPressure || 0, { inverse: true })}${gaugeCard('Consistency', gauges.consistency || 0, { suffix: '%' })}</section>
-      <section class="card" style="margin-top:18px"><div class="card-head"><div><span class="eyebrow">Profit targets</span><h3>Daily · Weekly · Monthly Progress</h3></div><button class="btn primary" id="save-compound-goals">Save Goals</button></div><div class="grid3"><label>Daily dollar goal<input class="input" id="daily-compound-goal" type="number" min="0" step="0.01" value="${Number(goals.dailyTargetAmount || 0)}"></label><label>Weekly dollar goal<input class="input" id="weekly-compound-goal" type="number" min="0" step="0.01" value="${Number(goals.weeklyTargetAmount || 0)}"></label><label>Monthly dollar goal<input class="input" id="monthly-compound-goal" type="number" min="0" step="0.01" value="${Number(goals.monthlyTargetAmount || 0)}"></label></div><div class="grid3" style="margin-top:16px">${gaugeCard('Daily goal', goals.dailyProgress ?? 0, { suffix: '%' })}${gaugeCard('Weekly goal', goals.weeklyProgress ?? 0, { suffix: '%' })}${gaugeCard('Monthly goal', goals.monthlyProgress ?? 0, { suffix: '%' })}</div>${goals.inheritedHarvestGoal ? `<p class="muted">This lane also has Harvest ${goals.inheritedHarvestGoal.enabled ? 'armed' : 'disabled'}: ${html(goals.inheritedHarvestGoal.goalType)} ${Number(goals.inheritedHarvestGoal.goalValue || 0)}.</p>` : ''}</section>
-      <section class="grid2" style="margin-top:18px"><article class="card"><div class="card-head"><h3>Daily cumulative P/L</h3><span>${money((report.dailySeries || []).at(-1)?.cumulative)}</span></div>${lineChart(report.dailySeries || [], 'cumulative', 'Daily cumulative profit')}</article><article class="card"><div class="card-head"><h3>Weekly cumulative P/L</h3><span>${money((report.weeklySeries || []).at(-1)?.cumulative)}</span></div>${lineChart(report.weeklySeries || [], 'cumulative', 'Weekly cumulative profit')}</article></section>
+      <section class="grid4" style="margin-top:18px">${gaugeCard('Win rate', gauges.winRate || 0, { suffix: '%' })}${gaugeCard('Profit factor', gauges.profitFactor || 0, { max: 5 })}${multiAccount ? '<div class="card"><small>Risk pressure</small><p>Choose one account for its pressure gauge.</p></div>' : gaugeCard('Risk pressure', gauges.riskPressure || 0, { inverse: true })}${gaugeCard('Consistency', gauges.consistency || 0, { suffix: '%' })}</section>
+      <section class="grid2" style="margin-top:18px"><article class="card"><div class="card-head"><h3>Recorded daily cumulative P/L</h3><span>${money((report.dailySeries || []).at(-1)?.cumulative)}</span></div>${lineChart(report.dailySeries || [], 'cumulative', 'Daily cumulative profit')}</article><article class="card"><div class="card-head"><h3>Recorded weekly cumulative P/L</h3><span>${money((report.weeklySeries || []).at(-1)?.cumulative)}</span></div>${lineChart(report.weeklySeries || [], 'cumulative', 'Weekly cumulative profit')}</article></section>
       <section class="card table-wrap" style="margin-top:18px"><h3>Performance by period</h3><table><thead><tr><th>Period</th><th>Trades</th><th>Net P/L</th><th>Wins</th><th>Losses</th><th>Win rate</th><th>Profit factor</th><th>Expectancy</th></tr></thead><tbody>${periods.map(([label, row]) => `<tr><td><strong>${html(label)}</strong></td><td>${Number(row.trades || 0)}</td><td class="${Number(row.pnl || 0) >= 0 ? 'green' : 'red'}">${money(row.pnl)}</td><td>${Number(row.wins || 0)}</td><td>${Number(row.losses || 0)}</td><td>${Number(row.winRate || 0).toFixed(1)}%</td><td>${Number(row.profitFactor || 0).toFixed(2)}</td><td>${money(row.expectancy ?? row.average)}</td></tr>`).join('')}</tbody></table></section>
-      <section class="grid4" style="margin-top:18px"><div class="card"><small>Average win</small><div class="metric green">${money(selected.averageWin)}</div><small>Largest ${money(selected.largestWin)}</small></div><div class="card"><small>Average loss</small><div class="metric red">${money(selected.averageLoss)}</div><small>Largest ${money(selected.largestLoss)}</small></div><div class="card"><small>Payoff / Recovery</small><div class="metric">${Number(selected.payoffRatio || 0).toFixed(2)}</div><small>Recovery ${Number(report.recoveryFactor || 0).toFixed(2)}</small></div><div class="card"><small>Drawdown</small><div class="metric red">${Number(report.currentDrawdownPercent || 0).toFixed(2)}%</div><small>Maximum equity ${Number(report.maxEquityDrawdownPercent || 0).toFixed(2)}% · Closed ${money(selected.maxClosedDrawdown)}</small></div></section>
+      <section class="grid4" style="margin-top:18px"><div class="card"><small>Average win</small><div class="metric green">${money(selected.averageWin)}</div><small>Largest ${money(selected.largestWin)}</small></div><div class="card"><small>Average loss</small><div class="metric red">${money(selected.averageLoss)}</div><small>Largest ${money(selected.largestLoss)}</small></div><div class="card"><small>Payoff / Recovery</small><div class="metric">${Number(selected.payoffRatio || 0).toFixed(2)}</div><small>Recovery ${Number(report.recoveryFactor || 0).toFixed(2)}</small></div><div class="card"><small>Drawdown</small><div class="metric red">${multiAccount ? '—' : Number(report.currentDrawdownPercent || 0).toFixed(2)+'%'}</div><small>${multiAccount ? 'Equity drawdown requires one account' : 'Maximum equity '+Number(report.maxEquityDrawdownPercent || 0).toFixed(2)+'%'} · Closed ${money(selected.maxClosedDrawdown)}</small></div></section>
       <section class="grid4" style="margin-top:18px"><div class="card"><small>Gross profit</small><div class="metric green">${money(selected.grossProfit)}</div></div><div class="card"><small>Gross loss</small><div class="metric red">${money(selected.grossLoss)}</div></div><div class="card"><small>Best streak</small><div class="metric">${Number(selected.maxWinStreak || 0)}</div><small>Worst streak ${Number(selected.maxLossStreak || 0)}</small></div><div class="card"><small>Average hold</small><div class="metric">${Number(selected.averageHoldMinutes || 0).toFixed(1)}m</div><small>${Number(selected.breakeven || 0)} breakeven trade(s)</small></div></section>
       <section class="grid2" style="margin-top:18px"><article class="card table-wrap"><h3>Symbol contribution</h3><table><thead><tr><th>Symbol</th><th>Trades</th><th>P/L</th><th>Win rate</th><th>Lots</th></tr></thead><tbody>${(report.bySymbol || []).length ? report.bySymbol.map((row) => `<tr><td><strong>${html(row.key)}</strong></td><td>${Number(row.trades || 0)}</td><td class="${Number(row.pnl || 0) >= 0 ? 'green' : 'red'}">${money(row.pnl)}</td><td>${Number(row.winRate || 0).toFixed(1)}%</td><td>${Number(row.lots || 0).toFixed(2)}</td></tr>`).join('') : '<tr><td colspan="5">No closed symbol results for this period.</td></tr>'}</tbody></table></article><article class="card table-wrap"><h3>Account contribution</h3><table><thead><tr><th>Account</th><th>Trades</th><th>P/L</th><th>Win rate</th><th>Profit factor</th></tr></thead><tbody>${(report.byAccount || []).length ? report.byAccount.map((row) => `<tr><td><strong>${html(row.account || row.key)}</strong></td><td>${Number(row.trades || 0)}</td><td class="${Number(row.pnl || 0) >= 0 ? 'green' : 'red'}">${money(row.pnl)}</td><td>${Number(row.winRate || 0).toFixed(1)}%</td><td>${Number(row.profitFactor || 0).toFixed(2)}</td></tr>`).join('') : '<tr><td colspan="5">No closed account results for this period.</td></tr>'}</tbody></table></article></section>
       <section class="card table-wrap" style="margin-top:18px"><div class="card-head"><div><span class="eyebrow">Execution ledger</span><h3>Compound close summary</h3></div><span>${Number(report.trackerSummary?.completed || 0)} completed · ${Number(report.trackerSummary?.failed || 0)} failed · ${Number(report.trackerSummary?.pending || 0)} pending</span></div><table><thead><tr><th>Tracker events</th><th>Orders closed</th><th>Orders failed</th><th>Tracker realized</th><th>Average confirmation</th></tr></thead><tbody><tr><td>${Number(report.trackerSummary?.total || 0)}</td><td>${Number(report.trackerSummary?.closedOrders || 0)}</td><td>${Number(report.trackerSummary?.failedOrders || 0)}</td><td>${money(report.trackerSummary?.realizedPnl)}</td><td>${durationLabel(report.trackerSummary?.averageCompletionMs)}</td></tr></tbody></table></section>
       <section style="margin-top:18px">${(report.trackers || []).length ? report.trackers.map((tracker) => trackerCard(tracker)).join('') : '<div class="card"><h3>No Compound Tracker events yet</h3><p>Use Trade Log, the Culture Lane dashboard, or Harvest controls. WISDO will save the request, command, MT4 confirmation, result, and after-close analysis here.</p></div>'}</section>
-      <section class="card table-wrap" style="margin-top:18px"><h3>Recent closed trades</h3><table><thead><tr><th>Closed</th><th>Account</th><th>Ticket</th><th>Symbol</th><th>Side</th><th>Lots</th><th>Hold</th><th>P/L</th></tr></thead><tbody>${(report.recentClosedTrades || []).length ? report.recentClosedTrades.map((trade) => `<tr><td>${html(trade.closedAt ? new Date(trade.closedAt).toLocaleString() : '—')}</td><td>${html(trade.accountId || '')}</td><td>${html(trade.ticket || '')}</td><td><strong>${html(trade.symbol || '')}</strong></td><td>${html(String(trade.side || '').toUpperCase())}</td><td>${Number(trade.lots || 0).toFixed(2)}</td><td>${Number(trade.holdMinutes || 0).toFixed(1)}m</td><td class="${Number(trade.pnl || 0) >= 0 ? 'green' : 'red'}">${money(trade.pnl)}</td></tr>`).join('') : '<tr><td colspan="8">Waiting for closed MT4 history.</td></tr>'}</tbody></table></section>`;
+      <section class="card table-wrap" style="margin-top:18px"><h3>Recent closed trades</h3><table><thead><tr><th>Closed</th><th>Account</th><th>Ticket</th><th>Symbol</th><th>Side</th><th>Lots</th><th>Hold</th><th>P/L</th></tr></thead><tbody>${(report.recentClosedTrades || []).length ? report.recentClosedTrades.map((trade) => `<tr><td>${html(trade.closedAt ? new Date(trade.closedAt).toLocaleString() : '—')}</td><td>${html(trade.accountId || '')}</td><td>${html(trade.ticket || '')}</td><td><strong>${html(trade.symbol || '')}</strong></td><td>${html(String(trade.side || '').toUpperCase())}</td><td>${Number(trade.lots || 0).toFixed(2)}</td><td>${Number(trade.holdMinutes || 0).toFixed(1)}m</td><td class="${Number(trade.pnl || 0) >= 0 ? 'green' : 'red'}">${money(trade.pnl)}</td></tr>`).join('') : '<tr><td colspan="8">Waiting for closed MT4 history.</td></tr>'}</tbody></table></section></details>`;
+    target.dataset.compoundDirty='false';
+    for(const input of target.querySelectorAll('#daily-compound-goal,#weekly-compound-goal,#monthly-compound-goal')) input.addEventListener('input',()=>{target.dataset.compoundDirty='true';});
     const updateLocation = () => {
+      if(!valid())return;
       const url = new URL(location.href);
-      url.searchParams.set('scope', document.querySelector('#compound-scope').value);
-      url.searchParams.set('period', document.querySelector('#compound-period').value);
-      history.replaceState(null, '', `${url.pathname}${url.search}`);
-      drawCompoundTracker();
+      url.searchParams.set('scope', target.querySelector('#compound-scope').value);
+      url.searchParams.set('period', target.querySelector('#compound-period').value);
+      history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+      setScope?.(target.querySelector('#compound-scope').value); setPeriod?.(target.querySelector('#compound-period').value);
+      rerender();
     };
-    document.querySelector('#compound-scope').onchange = updateLocation;
-    document.querySelector('#compound-period').onchange = updateLocation;
-    document.querySelector('#refresh-trackers').onclick = drawCompoundTracker;
-    document.querySelector('#save-compound-goals').onclick = async () => {
-      const payload = { dailyTargetAmount: Number(document.querySelector('#daily-compound-goal').value || 0), weeklyTargetAmount: Number(document.querySelector('#weekly-compound-goal').value || 0), monthlyTargetAmount: Number(document.querySelector('#monthly-compound-goal').value || 0) };
+    target.querySelector('#compound-scope').onchange = updateLocation;
+    target.querySelector('#compound-period').onchange = updateLocation;
+    target.querySelector('#refresh-trackers').onclick = rerender;
+    target.querySelector('#save-compound-goals').onclick = async () => {
+      if(!valid()) return;
+      const button=target.querySelector('#save-compound-goals');
+      const payload = { dailyTargetAmount: Number(target.querySelector('#daily-compound-goal').value || 0), weeklyTargetAmount: Number(target.querySelector('#weekly-compound-goal').value || 0), monthlyTargetAmount: Number(target.querySelector('#monthly-compound-goal').value || 0) };
       if (laneId) payload.lane_id = laneId;
       if (accountId) payload.account_id = accountId;
-      await api('/api/v2/trades/compound-goals', { method: 'POST', body: JSON.stringify(payload) });
-      toast('Compound Tracker goals saved'); drawCompoundTracker();
+      if (![payload.dailyTargetAmount,payload.weeklyTargetAmount,payload.monthlyTargetAmount].every(value=>Number.isFinite(value)&&value>=0)) return toast('Enter non-negative target amounts.','warn');
+      button.disabled=true;
+      try { await api('/api/v2/trades/compound-goals', { method: 'POST', body: JSON.stringify(payload) });
+        if(valid()){toast('Compound Tracker goals saved'); await rerender();}
+      } catch(error){if(valid())toast('Unable to save goals: '+error.message,'error');} finally {button.disabled=false;}
     };
-    document.querySelector('#export-compound').onclick = () => {
+    target.querySelector('#export-compound').onclick = () => {
+      if(!valid())return;
       const rows = report.recentClosedTrades || [];
       const fields = ['closedAt', 'accountId', 'ticket', 'symbol', 'side', 'lots', 'holdMinutes', 'pnl'];
       const csv = [fields.join(','), ...rows.map((row) => fields.map((field) => JSON.stringify(row[field] ?? '')).join(','))].join('\n');
       const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = `wisdo-compound-${period}.csv`; link.click(); URL.revokeObjectURL(link.href);
     };
+    } catch(error) {
+      if(valid()){target.innerHTML='<h2>Compound Tracker</h2><p class="nx3-meta">Report unavailable. Try again.</p><button type="button">Retry</button>';target.querySelector('button').onclick=()=>drawCompoundTracker({target,defaultScope,isCurrent,setScope,setPeriod,requestedScopeOverride,requestedPeriodOverride});}
+    } finally { if(valid()){target.inert=false;target.removeAttribute('aria-busy');} }
   }
 
   async function drawTrades() {
@@ -1024,7 +1064,22 @@ ${result.secret}`)}catch(error){status.className='form-status error';status.text
     try{ledger=await loadLedger();}catch(error){ledgerError=error.message;}
     try{calendarItems=(await api('/api/v2/calendar/items')).items||[];}catch{}
     if(selectedAccountId()!==accountId)return;
-    root().innerHTML='<div class="nexus-v3-workspace calendar-nexus nx2-active"><section id="nexus-v3-top"></section><section id="calendar-v2-mount"></section><section id="nexus-v3-studio"></section></div>';
+    root().innerHTML='<div class="nexus-v3-workspace calendar-nexus nx2-active"><section id="nexus-v3-top"></section><section id="calendar-v2-mount"></section><section id="compound-tracker" class="nx3-panel nx3-compound"><div id="nexus-compound-content" aria-live="polite"><p>Loading Compound Tracker…</p></div><p id="nexus-compound-private" hidden>Compound Tracker hidden by privacy mode.</p></section><section id="nexus-v3-studio"></section></div>';
+    const compoundMount=document.querySelector('#nexus-compound-content'), compoundPrivate=document.querySelector('#nexus-compound-private');
+    let compoundDisposed=false, compoundPrivacy=false, compoundScope=accountId ? `account:${accountId}` : 'portfolio', compoundPeriod=null;
+    const compoundParams=new URLSearchParams(location.search);
+    compoundScope=compoundParams.get('scope') || compoundScope; compoundPeriod=compoundParams.get('period');
+    let compoundGeneration=0;
+    const renderCompound=()=>{
+      const generation=++compoundGeneration;
+      const isCurrent=()=>!compoundDisposed&&!compoundPrivacy&&compoundMount.isConnected&&selectedAccountId()===accountId&&generation===compoundGeneration;
+      const options={target:compoundMount,defaultScope:accountId ? `account:${accountId}` : 'portfolio',isCurrent,setScope:value=>compoundScope=value,setPeriod:value=>compoundPeriod=value,requestedScopeOverride:compoundScope,requestedPeriodOverride:compoundPeriod};
+      return drawCompoundTracker(options).catch(error=>{if(isCurrent()){compoundMount.innerHTML='<h2>Compound Tracker</h2><p class="nx3-meta">Report unavailable. Try again.</p><button type="button">Retry</button>';compoundMount.querySelector('button').onclick=renderCompound;}});
+    };
+    const closedSignature=value=>JSON.stringify((value.closed||[]).map(row=>[row.id,row.external_ticket,row.closed_at,row.pnl,row.swap,row.commission]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
+    let lastCompoundClosed=closedSignature(ledger);
+    const onCompoundLedgerUpdated=next=>{const signature=closedSignature(next);if(signature===lastCompoundClosed)return;lastCompoundClosed=signature;if(compoundDisposed||compoundPrivacy)return;if(compoundMount.inert||compoundMount.dataset.compoundDirty==='true'){const note=compoundMount.querySelector('#compound-refresh-note');if(note)note.textContent='New recorded trade activity. Refresh after saving or discarding your edits.';return;}renderCompound();};
+    const setCompoundPrivacy=enabled=>{compoundPrivacy=enabled;compoundMount.hidden=enabled;compoundPrivate.hidden=!enabled;if(enabled){compoundGeneration++;compoundMount.innerHTML='';}else renderCompound();};
     const openOperations=async()=>{
       if(selectedAccountId()!==accountId)return;
       if(campaignCleanup){campaignCleanup();campaignCleanup=null;}
@@ -1036,13 +1091,15 @@ ${result.secret}`)}catch(error){status.className='form-status error';status.text
       }catch(error){toast('Operations unavailable: '+error.message,'error');}
     };
     const v3=window.WisdoNexusV3.mount({top:document.querySelector('#nexus-v3-top'),studio:document.querySelector('#nexus-v3-studio'),api,ledger,accountId,readAccountId:selectedAccountId,zone,openOperations,notify:toast});
-    const calendar=window.WisdoCalendarNexus.mount({container:document.querySelector('#calendar-v2-mount'),api,ledger,accountId,readAccountId:selectedAccountId,getLocalItems:()=>calendarItems,selectDay:day=>v3.selectDay(day),refreshLedger:loadLedger,onLedgerUpdated:next=>{ledger=next;v3.update(next);},createLocal:async form=>{
+    const calendar=window.WisdoCalendarNexus.mount({container:document.querySelector('#calendar-v2-mount'),api,ledger,accountId,readAccountId:selectedAccountId,getLocalItems:()=>calendarItems,selectDay:day=>v3.selectDay(day),refreshLedger:loadLedger,onLedgerUpdated:next=>{ledger=next;v3.update(next);onCompoundLedgerUpdated(next);},createLocal:async form=>{
       const date=form.date;if(!date)throw new Error('Choose a valid date.');
       if(new Date(form.end)<=new Date(form.start))throw new Error('End must follow start.');
       const response=await api('/api/v2/calendar/items',{method:'POST',body:JSON.stringify({date,title:form.title,body:form.description,type:['event','note','lesson','goal'].includes(form.localType)?form.localType:'event',audience:'private',startsAt:form.start,endsAt:form.end,reminder:form.reminder===''?null:Number(form.reminder)})});
       calendarItems.push(response.item);return response.item;
-    },onPrivacy:enabled=>v3.privacy(enabled),notify:toast});
-    nexusCalendarCleanup=()=>{calendar.destroy();v3.destroy();campaignCleanup?.();campaignCleanup=null;};
+    },onPrivacy:enabled=>{v3.privacy(enabled);setCompoundPrivacy(enabled);},notify:toast});
+    nexusCalendarCleanup=()=>{compoundDisposed=true;compoundGeneration++;calendar.destroy();v3.destroy();campaignCleanup?.();campaignCleanup=null;};
+    renderCompound();
+    if(location.hash==='#compound-tracker')document.querySelector('#compound-tracker')?.scrollIntoView();
     if(ledgerError)toast('Calendar ledger unavailable: '+ledgerError,'error',7000);
   }
 

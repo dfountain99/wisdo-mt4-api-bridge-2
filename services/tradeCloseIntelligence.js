@@ -216,7 +216,7 @@ function scopedAccounts(state = {}, userId = '', { accountId = '', laneId = '' }
   const idSet = new Set(ids);
   return Object.values(state.tradingAccounts || {}).filter((account) => {
     const owner = String(account.user_id || account.ownerUserId || '');
-    return owner === uid && (!idSet.size || idSet.has(String(account.id)));
+    return owner === uid && ((!accountId && !laneId) || idSet.has(String(account.id)));
   });
 }
 
