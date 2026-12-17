@@ -1148,12 +1148,16 @@ test('Culture Lane setup lives in Copier Engine while dashboard owns the combine
   assert.equal(harvestRedirect.status, 200);
   assert.equal(new URL(harvestRedirect.url).pathname, '/app/dashboard');
 
-  for (const page of ['lane-audit', 'lane-intelligence', 'compound-tracker']) {
+  for (const page of ['lane-audit', 'lane-intelligence']) {
     const response = await fetch(`${testServer.base}/app/${page}`, { headers });
     assert.equal(response.status, 200);
   }
 
+  const compoundRedirect = await fetch(`${testServer.base}/app/compound-tracker?scope=account%3Alead&period=7d`, { headers, redirect: 'manual' });
+  assert.equal(compoundRedirect.status,302);
+  assert.equal(compoundRedirect.headers.get('location'), '/app/calendar?scope=account%3Alead&period=7d#compound-tracker');
   const workspaceSource = await fs.readFile(path.join(process.cwd(), 'public/js/workspace.js'), 'utf8');
+  assert.match(workspaceSource, /id="nexus-compound-content"/);
   assert.match(workspaceSource, /name="slave_ids"/);
   assert.match(workspaceSource, /symbol-highlight/);
   assert.match(workspaceSource, /Dashboard Harvest Mode/);

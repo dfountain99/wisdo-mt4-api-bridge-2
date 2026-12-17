@@ -1259,7 +1259,7 @@ function presenceGreetingExperience(){
 }
 
 function workspaceShell(page,user,content=null){
- const nav=[['calendar','Nexus · Command Center'],['campaign-academy','Campaign Academy'],['dashboard','Combined Dashboard'],['accounts','Accounts'],['holomode','PRISM HoloMode'],['genesis','✦ NEW · WISDO Genesis'],['copier-engine','Copier Engine'],['robot-studio','Robot Studio'],['lane-audit','Lane Audit'],['lane-intelligence','Lane Intelligence'],['compound-tracker','Compound Tracker'],['services','Services'],['analyzer','Insight Engine'],['alerts','Alerts'],['education','Academy'],['affiliate','Affiliate'],['settings','Settings'],['presence-studio','Presence Studio'],['security','Security & Privacy'],['life-os','Ambient Life OS'],['smart-home','Smart Home'],['settings/billing','Billing']];
+ const nav=[['calendar','Nexus · Command Center'],['campaign-academy','Campaign Academy'],['dashboard','Combined Dashboard'],['accounts','Accounts'],['holomode','PRISM HoloMode'],['genesis','✦ NEW · WISDO Genesis'],['copier-engine','Copier Engine'],['robot-studio','Robot Studio'],['lane-audit','Lane Audit'],['lane-intelligence','Lane Intelligence'],['services','Services'],['analyzer','Insight Engine'],['alerts','Alerts'],['education','Academy'],['affiliate','Affiliate'],['settings','Settings'],['presence-studio','Presence Studio'],['security','Security & Privacy'],['life-os','Ambient Life OS'],['smart-home','Smart Home'],['settings/billing','Billing']];
  const pageTitle=nav.find(([p])=>p===page)?.[1]||'WISDO';
  const genesisBanner=['dashboard','command-center'].includes(page)?'<div role="note" style="margin:12px 18px;padding:14px 18px;background:linear-gradient(95deg,#133f30,#13415a);border:1px solid #52cfa8;border-radius:14px;color:#e9fff8;display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between"><span><strong style="color:#8bf2bd">NEW · WISDO GENESIS</strong> &nbsp; Explore · Mine · Craft · Build · Morph PRISM</span><a href="/app/genesis" style="color:#fff;background:#157b5e;border-radius:9px;padding:7px 11px;font-weight:700">Enter Genesis Forest</a></div>':'';
  const holoBanner=['dashboard','command-center'].includes(page)?'<div role="note" style="margin:12px 18px;padding:14px 18px;background:linear-gradient(95deg,#0c344c,#132b54);border:1px solid #3faac4;border-radius:14px;color:#eafaff;display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between"><span><strong style="color:#75e4fa">NEW · PRISM HOLOMODE</strong> &nbsp; Interactive 3D character · Voice · Trading · Smart Home</span><a href="/app/holomode" style="color:#fff;background:#147b9e;border-radius:9px;padding:7px 11px;font-weight:700">Explore PRISM HoloMode</a></div>':'';
@@ -1429,11 +1429,17 @@ export function registerMajorUpgradeRoutes(app,{config,loadEcosystemState,saveEc
   app.get('/app/campaign-academy', requireUser, (_req, res) => res.redirect('/platforms/campaign-mentor.html'));
   const homePages = { 'presence-studio': presenceStudioPage, security: securityPrivacyPage, 'smart-home': smartHomeTrustCenterPage, 'life-os': ambientLifeOsPage };
   for (const [page, render] of Object.entries(homePages)) app.get(`/app/${page}`, requireUser, (req,res) => res.send(workspaceShell(page,req.wisdoUser,render())));
-  const appPages=['dashboard','accounts','copier-engine','lane-audit','lane-intelligence','compound-tracker','calendar','services','analyzer','alerts','education','affiliate','settings','settings/billing'];
+  const appPages=['dashboard','accounts','copier-engine','lane-audit','lane-intelligence','calendar','services','analyzer','alerts','education','affiliate','settings','settings/billing'];
   app.get('/app/calendar-nexus-v2.css',(_req,res)=>res.sendFile(fileURLToPath(new URL('../public/app/calendar-nexus-v2.css',import.meta.url))));
   app.get('/app/performance-replay.css',(_req,res)=>res.sendFile(fileURLToPath(new URL('../public/app/performance-replay.css',import.meta.url))));
   app.get('/app/trades',requireUser,(_req,res)=>res.redirect('/app/calendar'));
   app.get('/app/command-center',requireUser,(_req,res)=>res.redirect('/app/calendar'));
+  app.get('/app/compound-tracker',requireUser,(req,res)=>{
+    const params=new URLSearchParams();
+    if(typeof req.query.scope==='string'&&/^(portfolio|(?:account|lane):[^\s]{1,160})$/.test(req.query.scope))params.set('scope',req.query.scope);
+    if(['today','7d','30d','90d','year','all'].includes(req.query.period))params.set('period',req.query.period);
+    res.redirect(`/app/calendar${params.size?'?'+params.toString():''}#compound-tracker`);
+  });
   app.get('/app/nexus-v3.css',(_req,res)=>res.sendFile(fileURLToPath(new URL('../public/app/nexus-v3.css',import.meta.url))));
   for(const page of appPages)app.get(`/app/${page}`,requireUser,(req,res)=>res.send(workspaceShell(page,req.wisdoUser)));
   app.get('/app/culture-lanes',requireUser,(req,res)=>res.redirect('/app/dashboard'));
