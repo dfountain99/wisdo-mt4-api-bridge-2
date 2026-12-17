@@ -11,10 +11,10 @@
   const req = (method,body) => ({method,headers:{'X-WISDO-Calendar':'1'},body:JSON.stringify(body||{})});
   const API='/api/v2/calendar/google';
   let cleanup = null;
-  function mount({container,api,ledger,accountId,readAccountId,getLocalItems,selectDay,refreshLedger,onLedgerUpdated,createLocal,notify}) {
+  function mount({container,api,ledger,accountId,readAccountId,getLocalItems,selectDay,refreshLedger,onLedgerUpdated,createLocal,onPrivacy,notify}) {
     cleanup?.();
     if(!container) return;
-    let data=ledger||{account:{},open:[],closed:[],coverage:{}}, selected=dateKey(new Date()),cursor=localDate(selected), view='month',layer='combined', privacy=false, tab='open', query='', google={configured:false,connected:false}, googleEvents=[], busy=false, status='', googleStatus='', tracker=null, rangeVersion=0, timer=null, disposed=false, dialogEvent=null;
+    let data=ledger||{account:{},open:[],closed:[],coverage:{}}, selected=dateKey(new Date()),cursor=localDate(selected), view='month',layer='combined', privacy=false, tab='open', query='', google={configured:false,connected:false}, googleEvents=[], googleCalendars=[], importCalendar='', busy=false, status='', googleStatus='', tracker=null, rangeVersion=0, timer=null, disposed=false, dialogEvent=null;
     const $=q=>container.querySelector(q);
     const account=()=>data.account||{};
     const money=v=>{
@@ -35,7 +35,7 @@
     function safeNotice(message,tone='ok'){status=message;const x=$('[data-nx-status]');if(x){x.textContent=message;x.dataset.tone=tone;}notify?.(message,tone);}
     container.innerHTML=`
       <div class="nx2-hero">
-        <div><div class="nx2-eyebrow"><span class="nx2-scan-dot"></span> TEMPORAL COMMAND CENTER</div><h1>Calendar <span>&amp; Trades</span></h1><div class="nx2-account" data-nx-account></div></div>
+        <div><div class="nx2-eyebrow"><span class="nx2-scan-dot"></span> TEMPORAL COMMAND CENTER</div><h1>Trading <span>Calendar</span></h1><div class="nx2-account" data-nx-account></div></div>
         <div class="nx2-actions"><button type="button" data-nx-action="privacy" aria-pressed="false">Privacy</button><button type="button" data-nx-action="refresh">↻ Refresh</button><button type="button" class="nx2-primary" data-nx-action="new">＋ Event</button></div>
       </div>
       <div class="nx2-kpis" data-nx-kpis></div>
@@ -52,11 +52,11 @@
           <div class="nx2-coverage" data-nx-coverage></div>
         </section>
         <section class="nx2-panel nx2-insight">
-          <div class="nx2-panel-head"><div><small>SELECTED DAY</small><h2 data-nx-day></h2></div><button type="button" data-nx-action="replay">Replay ↓</button></div>
+          <div class="nx2-panel-head"><div><small>SELECTED DAY</small><h2 data-nx-day></h2></div><button type="button" data-nx-action="replay">Trade Intelligence ↓</button></div>
           <div data-nx-daymetrics></div><div data-nx-curve></div>
           <div class="nx2-schedule-head"><h3>Day agenda</h3><button data-nx-action="new" class="nx2-small">＋</button></div><div data-nx-events></div>
           <div class="nx2-google"><div><strong>Google Calendar</strong><small data-nx-google></small></div><div class="nx2-actions" data-nx-google-actions></div></div>
-          <p class="nx2-status" data-nx-google-status role="status" aria-live="polite"></p>
+          <div data-nx-google-import></div><p class="nx2-status" data-nx-google-status role="status" aria-live="polite"></p>
           <button type="button" class="nx2-export" data-nx-action="export" hidden>Export day summary to Google</button>
         </section>
       </div>
@@ -66,7 +66,7 @@
       </section>
       <dialog class="nx2-dialog" data-nx-dialog><form data-nx-event-form>
         <div class="nx2-panel-head"><h2 data-nx-dialog-title>New event</h2><button type="button" data-nx-action="cancel" aria-label="Close dialog">×</button></div>
-        <label>Destination<select name="destination"><option value="wisdo">WISDO private calendar</option><option value="google">Google · WISDO Nexus</option></select></label><label>Title<input name="title" maxlength="160" required></label>
+        <label>Destination<select name="destination"><option value="wisdo">WISDO private calendar</option><option value="google">Google · WISDO Nexus</option></select></label><label>WISDO item type<select name="localType"><option value="event">Event</option><option value="note">Private note</option><option value="lesson">Trading lesson</option><option value="goal">Goal</option></select></label><label>Title<input name="title" maxlength="160" required></label>
         <label>Description<textarea name="description" maxlength="2000" rows="3"></textarea></label>
         <label class="nx2-check"><input type="checkbox" name="allDay"> All day</label>
         <label>Starts<input name="start" required type="datetime-local"></label><label>Ends (exclusive for all-day events)<input name="end" required type="datetime-local"></label>
@@ -120,13 +120,18 @@
       $('[data-nx-day]').textContent=localDate(selected).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
       $('[data-nx-daymetrics]').innerHTML=`<div class="nx2-day-hero"><div><small>REALIZED P/L</small><strong class="${sign(s.net)}">${s.known?esc(money(s.net)):'—'}</strong></div><div><small>WIN RATE</small><strong>${s.known?Math.round(s.wins/s.known*100)+'%':'—'}</strong></div></div><div class="nx2-day-mini"><span>${s.count} closed</span><span class="positive">${s.wins} wins</span><span class="negative">${s.losses} losses</span></div>`;
       $('[data-nx-curve]').innerHTML=renderCurve([...rows]);
-      $('[data-nx-events]').innerHTML=events.length?events.map(e=>`<article class="nx2-event"><span class="nx2-event-icon ${e.source==='Google'?'google':''}">●</span><div><strong>${esc(e.title)}</strong><small>${esc(e.source)} · ${e.allDay?'All day':esc(shortTime(e.start))}${e.report?' · Trading report':''}</small></div>${e.source==='Google'?`<div class="nx2-actions">${e.report?'':`<button data-nx-edit="${esc(e.id)}" aria-label="Edit event">Edit</button>`}<button data-nx-delete="${esc(e.id)}" aria-label="Delete event">×</button></div>`:''}</article>`).join(''):'<p class="nx2-empty">Nothing scheduled. Select + to add an event.</p>';
+      $('[data-nx-events]').innerHTML=events.length?events.map(e=>`<article class="nx2-event"><span class="nx2-event-icon ${e.source==='Google'?'google':''}">●</span><div><strong>${esc(e.title)}</strong><small>${esc(e.imported?'Google · read-only':e.source)} · ${e.allDay?'All day':esc(shortTime(e.start))}${e.report?' · Trading report':''}</small></div>${e.source==='Google'&&!e.imported?`<div class="nx2-actions">${e.report?'':`<button data-nx-edit="${esc(e.id)}" aria-label="Edit event">Edit</button>`}<button data-nx-delete="${esc(e.id)}" aria-label="Delete event">×</button></div>`:''}</article>`).join(''):'<p class="nx2-empty">Nothing scheduled. Select + to add an event.</p>';
       $('[data-nx-action="export"]').hidden=!(google.connected&&s.known&&validTarget());
     }
     function renderGoogle(){
-      $('[data-nx-google]').textContent=google.connected?'WISDO Nexus · managed Google calendar':google.configured?'Connect your Google account':'Not configured on this server';
-      $('[data-nx-google-actions]').innerHTML=google.connected?'<button data-nx-action="sync">Sync</button><button data-nx-action="disconnect">Disconnect</button>':google.configured?'<button class="nx2-primary" data-nx-action="connect">Connect</button>':'';
-      $('[data-nx-google-status]').textContent=googleStatus;
+      $('[data-nx-google]').textContent=google.connected?(privacy?'Google account linked':google.email||'Google account linked')+' · WISDO Nexus':google.configured?'Link a Google account':'Google connection needs server setup';
+      $('[data-nx-google-actions]').innerHTML=google.connected?'<button data-nx-action="sync">Sync</button><button data-nx-action="connect">Switch / reconnect</button><button data-nx-action="disconnect">Disconnect</button>':'<button class="nx2-primary" data-nx-action="connect">Link Google account</button>';
+      $('[data-nx-google-import]').innerHTML=google.connected?(google.canImport?'<label>Optional read-only Google calendar <select data-nx-import><option value="">WISDO calendar only</option>'+googleCalendars.map(c=>'<option value="'+esc(c.id)+'" '+(importCalendar===c.id?'selected':'')+'>'+esc(privacy?'Private calendar':c.title)+'</option>').join('')+'</select></label>':'<button data-nx-action="connect-personal">Allow personal calendar reading</button>'):'';
+      $('[data-nx-google-status]').textContent=googleStatus||(!google.configured&&google.missing?.length?'Server setup required: '+google.missing.join(', ')+'.':'');
+    }
+    async function loadGoogleCalendars(){
+      if(!google.connected||!google.canImport)return;
+      try{const r=await api(API+'/calendars');if(!disposed){googleCalendars=r.calendars||[];renderGoogle();}}catch(err){googleStatus=err.message;renderGoogle();}
     }
     function renderTable(){
       let rows=tab==='open'?data.open:tab==='day'?closedOn(selected):monthRows();
@@ -141,7 +146,7 @@
       const version=++rangeVersion,[a,b]=monthRange(),start=new Date(a),end=new Date(b);
       start.setDate(start.getDate()-7);end.setDate(end.getDate()+7);
       googleStatus='Reading Google calendar…';renderGoogle();
-      try{const r=await api(API+'/events?'+new URLSearchParams({from:dateKey(start),to:dateKey(end),time_zone:tz}));if(version!==rangeVersion||disposed)return;googleEvents=r.events||[];googleStatus=r.truncated?'Loaded first 2,000 events; range may be incomplete.':'Synced '+new Date().toLocaleTimeString();renderAll();}
+      try{const parameters={from:dateKey(start),to:dateKey(end),time_zone:tz};const r=await api(API+'/events?'+new URLSearchParams(parameters));let imported=[];if(importCalendar){const external=await api(API+'/events?'+new URLSearchParams({...parameters,import_calendar:importCalendar}));imported=external.events||[];}if(version!==rangeVersion||disposed)return;googleEvents=[...(r.events||[]),...imported];googleStatus=r.truncated?'Loaded first 2,000 events; range may be incomplete.':'Synced '+new Date().toLocaleTimeString();renderAll();}
       catch(e){if(version!==rangeVersion||disposed)return;googleStatus=e.message;googleEvents=[];renderAll();}
     }
     async function refresh({quiet=false}={}){
@@ -180,11 +185,11 @@
       finally{busy=false;renderKpis();renderTable();refresh({quiet:true});}
     }
     container.addEventListener('input',e=>{if(e.target.matches('[data-nx-search]')){query=e.target.value;renderTable();}});
-    container.addEventListener('change',e=>{if(e.target.name==='destination'){const f=$('[data-nx-event-form]');f.elements.repeat.disabled=e.target.value!=='google';f.elements.reminder.disabled=f.elements.busy.disabled=e.target.value!=='google';if(f.elements.repeat.disabled){f.elements.repeat.value='';f.elements.reminder.value='';}}if(e.target.name==='allDay'){const f=$('[data-nx-event-form]'),all=e.target.checked;f.elements.start.type=f.elements.end.type=all?'date':'datetime-local';f.elements.start.value=all?selected:selected+'T09:00';const tomorrow=localDate(selected);tomorrow.setDate(tomorrow.getDate()+1);f.elements.end.value=all?dateKey(tomorrow):selected+'T10:00';}});
+    container.addEventListener('change',e=>{if(e.target.matches('[data-nx-import]')){importCalendar=e.target.value;syncGoogle();return;}if(e.target.name==='destination'){const f=$('[data-nx-event-form]');f.elements.localType.disabled=e.target.value==='google';f.elements.repeat.disabled=e.target.value!=='google';f.elements.reminder.disabled=f.elements.busy.disabled=e.target.value!=='google';if(f.elements.repeat.disabled){f.elements.repeat.value='';f.elements.reminder.value='';}}if(e.target.name==='allDay'){const f=$('[data-nx-event-form]'),all=e.target.checked;f.elements.start.type=f.elements.end.type=all?'date':'datetime-local';f.elements.start.value=all?selected:selected+'T09:00';const tomorrow=localDate(selected);tomorrow.setDate(tomorrow.getDate()+1);f.elements.end.value=all?dateKey(tomorrow):selected+'T10:00';}});
     $('[data-nx-event-form]').onsubmit=async e=>{
       e.preventDefault();const f=e.currentTarget,btn=f.querySelector('[type=submit]'),all=f.elements.allDay.checked;
       btn.disabled=true;$('[data-nx-dialog-status]').textContent='Saving…';
-      try{const body={title:f.elements.title.value,description:f.elements.description.value,allDay:all,start:all?f.elements.start.value:new Date(f.elements.start.value).toISOString(),end:all?f.elements.end.value:new Date(f.elements.end.value).toISOString(),reminder:f.elements.reminder.value,busy:f.elements.busy.checked,timeZone:tz,etag:dialogEvent?.etag,repeat:f.elements.repeat.disabled?'':f.elements.repeat.value};if(f.elements.destination.value==='wisdo'&&!dialogEvent){if(!createLocal)throw new Error('Private calendar unavailable.');await createLocal({...body,date:all?body.start:localDay(body.start)});$('[data-nx-dialog]').close();renderAll();selectDay(selected);}else{await api(API+'/events'+(dialogEvent?'/'+encodeURIComponent(dialogEvent.id):''),req(dialogEvent?'PATCH':'POST',body));$('[data-nx-dialog]').close();await syncGoogle();}}
+      try{const body={localType:f.elements.localType.value,title:f.elements.title.value,description:f.elements.description.value,allDay:all,start:all?f.elements.start.value:new Date(f.elements.start.value).toISOString(),end:all?f.elements.end.value:new Date(f.elements.end.value).toISOString(),reminder:f.elements.reminder.value,busy:f.elements.busy.checked,timeZone:tz,etag:dialogEvent?.etag,repeat:f.elements.repeat.disabled?'':f.elements.repeat.value};if(f.elements.destination.value==='wisdo'&&!dialogEvent){if(!createLocal)throw new Error('Private calendar unavailable.');await createLocal({...body,date:all?body.start:localDay(body.start)});$('[data-nx-dialog]').close();renderAll();selectDay(selected);}else{await api(API+'/events'+(dialogEvent?'/'+encodeURIComponent(dialogEvent.id):''),req(dialogEvent?'PATCH':'POST',body));$('[data-nx-dialog]').close();await syncGoogle();}}
       catch(err){$('[data-nx-dialog-status]').textContent=err.message;}
       finally{btn.disabled=false;}
     };
@@ -204,13 +209,13 @@
       const a=b.dataset.nxAction;if(!a)return;
       if(a==='prev'||a==='next')return navigate(a==='prev'?-1:1);
       if(a==='today'){chooseDay(dateKey(new Date()));return syncGoogle();}
-      if(a==='privacy'){privacy=!privacy;b.setAttribute('aria-pressed',String(privacy));container.closest('.calendar-nexus')?.classList.toggle('nx2-private',privacy);renderAll();return;}
+      if(a==='privacy'){privacy=!privacy;onPrivacy?.(privacy);b.setAttribute('aria-pressed',String(privacy));container.closest('.calendar-nexus')?.classList.toggle('nx2-private',privacy);renderAll();return;}
       if(a==='refresh'){await refresh();return syncGoogle();}
       if(a==='new')return openEvent();
       if(a==='cancel')return $('[data-nx-dialog]').close();
-      if(a==='replay')return document.querySelector('.nexus-replay')?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+      if(a==='replay')return document.querySelector('#nexus-v3-studio')?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
       if(a==='sync')return syncGoogle();
-      if(a==='connect'){try{const r=await api(API+'/connect',req('POST'));location.assign(r.url);}catch(err){safeNotice(err.message,'error');}return;}
+      if(a==='connect'||a==='connect-personal'){if(!google.configured){googleStatus='Google Cloud administrator must configure '+(google.missing||[]).join(', ')+'. Callback: '+(google.callback||'not configured');renderGoogle();return;}if(google.connected&&a==='connect'&&!confirm('Replace or reconnect the linked Google account? Existing Google calendar events are retained.'))return;try{const r=await api(API+'/connect',req('POST',{includePersonal:a==='connect-personal'||!!google.canImport}));location.assign(r.url);}catch(err){googleStatus=err.message;renderGoogle();}return;}
       if(a==='disconnect'){if(!confirm('Disconnect WISDO from Google? Existing Google events will be retained.'))return;try{await api(API+'/disconnect',req('POST'));google.connected=false;rangeVersion++;googleEvents=[];googleStatus='Disconnected; existing Google calendar retained.';renderAll();}catch(err){safeNotice(err.message,'error');}return;}
       if(a==='export'){
         const exportDay=selected;
@@ -220,7 +225,7 @@
       }
     });
     renderAll();selectDay(selected);refreshTracker();
-    api(API+'/status').then(r=>{if(disposed)return;google=r;const flag=new URLSearchParams(location.search).get('google');googleStatus=flag==='failed'?'Google authorization did not complete. Check the settings and try again.':flag==='connected'?'Google connected.':'';renderAll();if(google.connected)syncGoogle();}).catch(err=>{if(!disposed){googleStatus=err.message;renderGoogle();}});
+    api(API+'/status').then(r=>{if(disposed)return;google=r;const flag=new URLSearchParams(location.search).get('google');googleStatus=flag==='failed'?('Google authorization failed: '+(new URLSearchParams(location.search).get('reason')||'unknown')+'. Check OAuth consent and callback configuration.'):flag==='connected'?'Google connected.':'';renderAll();if(google.connected){loadGoogleCalendars();syncGoogle();}}).catch(err=>{if(!disposed){googleStatus=err.message;renderGoogle();}});
     timer=setInterval(()=>{if(!container.isConnected){clearInterval(timer);disposed=true;return;}if(!document.hidden&&!busy)refresh({quiet:true});},30000);
     cleanup=()=>{disposed=true;clearInterval(timer);rangeVersion++;};
     return {refreshLocal:()=>renderAll(),destroy:cleanup};
