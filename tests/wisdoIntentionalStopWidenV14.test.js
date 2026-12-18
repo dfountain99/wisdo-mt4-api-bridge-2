@@ -84,7 +84,7 @@ test('V14 MQL bridge keeps widened stops under explicit ticket authority until r
   assert.match(ea, /manualWideStop/);
   assert.match(ea, /protection may not tighten the stop/);
   assert.match(bridge, /op>24/);
-  assert.match(reporter, /REPORTER_VERSION = "1\.64"/);
+  assert.ok(Number(reporter.match(/REPORTER_VERSION = "(\d+\.\d+)"/)?.[1]) >= 1.64, "Reporter must retain v1.64+ stop authority");
   assert.match(reporter, /verified intentional stop widening/);
   assert.match(conversation, /increase the maximum loss/);
   assert.match(commandUi, /\/api\/world\/intent/);

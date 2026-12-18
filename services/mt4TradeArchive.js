@@ -98,6 +98,38 @@ export async function writeObservedSample(client,params){
   `,params);
 }
 
+// Recover only broker-reported evidence from the retained snapshot ring and previous latest row.
+export async function recoverRetainedSnapshotRecords(client,records) {
+  const samples=new Map(),groups=new Map();
+  for(const entry of records||[]){
+    const user=String(entry.discord_user_id||''),account=String(entry.account_id||''),record=entry.record;
+    if(!user||!account||!record||String(record.discordUserId||'')!==user||String(record.accountId||'')!==account)continue;
+    const connection={discordUserId:user,accountId:account};
+    const sample=observedSample(connection,record);
+    if(sample){
+      const key=JSON.stringify(sample.slice(0,3)),prior=samples.get(key);
+      if(!prior||Date.parse(sample[3])>Date.parse(prior[3]))samples.set(key,sample);
+    }
+    const rows=reporterArchiveRows(connection,record);
+    if(rows.length){
+      const key=JSON.stringify([user,account]);
+      if(!groups.has(key))groups.set(key,{user,account,rows:new Map()});
+      for(const row of rows)groups.get(key).rows.set(row.external_ticket,row);
+    }
+  }
+  for(const group of groups.values())await writeArchiveRows(client,group.user,group.account,[...group.rows.values()],{provenance:'legacy'});
+  if(samples.size){
+    const rows=[...samples.values()].map(([owner_user_id,account_id,bucket_at,observed_at,balance,equity,floating_pl,margin,currency])=>({owner_user_id,account_id,bucket_at,observed_at,balance,equity,floating_pl,margin,currency}));
+    await client.query(`
+      INSERT INTO wisdo_nexus_account_samples(owner_user_id,account_id,bucket_at,observed_at,balance,equity,floating_pl,margin,currency)
+      SELECT owner_user_id,account_id,bucket_at,observed_at,balance,equity,floating_pl,margin,currency
+      FROM jsonb_to_recordset($1::jsonb) AS x(owner_user_id text,account_id text,bucket_at timestamptz,observed_at timestamptz,balance double precision,equity double precision,floating_pl double precision,margin double precision,currency text)
+      ON CONFLICT(owner_user_id,account_id,bucket_at) DO UPDATE SET observed_at=excluded.observed_at,balance=excluded.balance,equity=excluded.equity,floating_pl=excluded.floating_pl,margin=excluded.margin,currency=excluded.currency
+      WHERE wisdo_nexus_account_samples.observed_at<excluded.observed_at
+    `,[JSON.stringify(rows)]);
+  }
+}
+
 // Working-set records are evicted ONLY after every eligible closed row is present
 // in the durable archive. Unidentified/unconfirmed records stay in the working set.
 export async function archiveLegacyClosedRows(user,account,rows){
@@ -131,7 +163,14 @@ export function mergeArchivedTrades(hot,archived,user,accounts){
   const owned=r=>r&&String(r.user_id)===String(user)&&allowed.has(String(r.account_id));
   for(const r of archived||[])if(owned(r)&&r.status==='closed')map.set(key(r),r);
   // Preserve current working-set state and copier metadata. Archive is read-only.
-  for(const r of hot||[])if(owned(r))map.set(key(r),r);
+  for(const r of hot||[])if(owned(r)){
+    const confirmed=map.get(key(r));
+    // A pending close is no longer pending if an authenticated broker history record confirms it.
+    // Retain the hot row's ID and linkage for read-only reporting, never mutate execution state.
+    if(confirmed&&r.status==='closed_pending_history')map.set(key(r),{...r,...confirmed,id:r.id,copier_rule_id:r.copier_rule_id,source_trade_id:r.source_trade_id});
+    else if(confirmed&&r.status==='closed'&&(r.pnl===null||r.pnl===undefined)&&confirmed.pnl!==null)map.set(key(r),{...r,...confirmed,id:r.id,copier_rule_id:r.copier_rule_id,source_trade_id:r.source_trade_id});
+    else map.set(key(r),r);
+  }
   return [...map.values()];
 }
 export async function deleteArchivedTradeRecords(user,account=null){

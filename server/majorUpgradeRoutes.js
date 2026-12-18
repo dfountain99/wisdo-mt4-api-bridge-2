@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { registerCalendarNexusRoutes } from './calendarNexusRoutes.js';
 import { registerNexusV3Routes } from './nexusV3Routes.js';
 import { archiveLegacyClosedRows, listArchivedClosedTrades, mergeArchivedTrades, deleteArchivedTradeRecords } from '../services/mt4TradeArchive.js';
-import { recordNexusSample, deleteNexusRecords } from '../services/nexusTelemetryStore.js';
+import { deleteNexusRecords } from '../services/nexusTelemetryStore.js';
 import { securityPrivacyPage, smartHomeTrustCenterPage, ambientLifeOsPage } from './ambientSettingsView.js';
 import { presenceStudioPage } from './presenceStudioView.js';
 import crypto from 'node:crypto';
@@ -466,16 +466,21 @@ function buildAccountTradeLookup(state, accountId) {
   return lookup;
 }
 
+const legacyArchiveFlights=new Set();
 export async function pruneAccountTradeLedger(state, accountId, userId) {
   const limit = Math.max(100, Math.min(5000, Number(process.env.WISDO_PRODUCT_TRADES_PER_ACCOUNT_LIMIT || 1000)));
   const rows = Object.values(state.trades || {}).filter(t=>String(t.account_id)===String(accountId)&&String(t.user_id)===String(userId));
   if (rows.length <= limit) return;
   const closed = rows.filter(t=>t.status==='closed').sort((a,b)=>Date.parse(a.closed_at||a.opened_at||0)-Date.parse(b.closed_at||b.opened_at||0));
   // Never discard a row until durable owner-scoped storage has confirmed it.
-  const candidates=closed.slice(0,Math.min(200,rows.length-limit));
+  const candidates=closed.filter(t=>t.external_ticket&&Number.isFinite(Date.parse(t.closed_at||''))).slice(0,Math.min(200,rows.length-limit));
   if(!candidates.length)return;
+  const key=JSON.stringify([userId,accountId]);
+  if(legacyArchiveFlights.has(key)||legacyArchiveFlights.size>=4)return;
+  legacyArchiveFlights.add(key);
   try {
-    const outcome=await settleWithin(archiveLegacyClosedRows(userId,accountId,candidates),500);
+    const flight=archiveLegacyClosedRows(userId,accountId,candidates).finally(()=>legacyArchiveFlights.delete(key));
+    const outcome=await settleWithin(flight,500);
     if(outcome.status==='fulfilled')for(const id of outcome.value)delete state.trades[id];
   } catch { /* Preserve the working ledger if PostgreSQL is unavailable. */ }
 }
@@ -717,7 +722,6 @@ export async function ingestReporterSnapshotToProductState({ connectionRecord, l
     await pruneAccountTradeLedger(state, accountId, userId);
     return { openUpserts, closedUpserts, alerts, accountId, userId, newlyClosedLeaderTrades, lightweight: lowMemoryRelayMode };
   }, { sections: lowMemoryRelayMode ? REPORTER_PRODUCT_LEDGER_SECTIONS : REPORTER_PRODUCT_FULL_SECTIONS });
-  if (!result?.skipped) recordNexusSample(connectionRecord,latestSnapshotRecord);
   return result;
 }
 
@@ -1329,7 +1333,7 @@ export function registerMajorUpgradeRoutes(app,{config,loadEcosystemState,saveEc
   });
   registerNexusV3Routes(app,{
     requireUser,loadEcosystemState,mt4CommandService,config,logger,
-    readTradeArchive:(userId,accountId)=>readArchiveWithinBudget(userId,[accountId]),
+    readTradeArchive:(userId,accountId,opts)=>readArchiveWithinBudget(userId,[accountId],opts),
     synchronizeLedger:(userId,accountId)=>liveLedgerSyncWithinBudget({userId,accountId,mt4SyncService,loadEcosystemState,saveEcosystemState},1200),
     readReporterHistory:async(userId,accountId)=>{
       const result=await settleWithin(Promise.resolve().then(()=>mt4SyncService?.repository?.getMt4SnapshotHistory?.(userId,500,accountId)||[]),900);
@@ -1844,7 +1848,9 @@ export function registerMajorUpgradeRoutes(app,{config,loadEcosystemState,saveEc
   app.get('/api/v2/trades/history',requireUser,async(req,res)=>{
     const state=ensureMajorState(await loadEcosystemState()),accountId=String(req.query.account_id||'');
     if(!ownAccount(state,req.wisdoUser.id,accountId))return res.status(404).json({ok:false,error:'Account not found.'});
-    const archive=await readArchiveWithinBudget(req.wisdoUser.id,[accountId],{limit:req.query.limit||500,beforeAt:req.query.before_at,beforeTicket:req.query.before_ticket});
+    const {from,to,before_at,before_ticket}=req.query;
+    if((from&&!Number.isFinite(Date.parse(from)))||(to&&!Number.isFinite(Date.parse(to)))||(from&&to&&Date.parse(from)>=Date.parse(to))||(before_at&&!Number.isFinite(Date.parse(before_at)))||Boolean(before_at)!==Boolean(before_ticket))return res.status(400).json({ok:false,error:'Invalid history range or cursor.'});
+    const archive=await readArchiveWithinBudget(req.wisdoUser.id,[accountId],{limit:req.query.limit||500,beforeAt:before_at,beforeTicket:before_ticket,from,to});
     if(!archive.available)return res.status(503).json({ok:false,error:'Trade archive temporarily unavailable. Retry shortly.'});
     res.json({ok:true,...archive});
   });
@@ -1861,7 +1867,7 @@ export function registerMajorUpgradeRoutes(app,{config,loadEcosystemState,saveEc
     const laneId=String(req.query.lane_id||'');
     if(laneId){const lane=state.cultureLanesById?.[laneId];if(!lane||!laneAccessibleTo(lane,req.wisdoUser.id))return res.status(404).json({ok:false,error:'Culture Lane not found.'});}
     const report=buildCompoundTrackerReport(state,req.wisdoUser.id,{accountId:String(req.query.account_id||''),laneId,period:String(req.query.period||'30d'),trackerLimit:req.query.limit||100});
-    res.json({ok:true,report,sync});
+    res.json({ok:true,report,sync,historyArchive:state.historyArchive});
   });
   app.post('/api/v2/trades/compound-goals',requireUser,async(req,res)=>{
     const scope={accountId:String(req.body?.account_id||req.body?.accountId||''),laneId:String(req.body?.lane_id||req.body?.laneId||'')};
@@ -1873,11 +1879,11 @@ export function registerMajorUpgradeRoutes(app,{config,loadEcosystemState,saveEc
     if(!goals)return res.status(404).json({ok:false,error:'Tracker scope not found.'});
     res.json({ok:true,goals});
   });
-  app.get('/api/v2/trades/stats',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=await archivedReadState(ensureMajorState(await loadEcosystemState()),req.wisdoUser.id,req.query.account_id||'');res.json({ok:true,sync,...analyzerFromState(state,req.wisdoUser.id,{accountId:req.query.account_id||'',period:req.query.period||'month'})})});
+  app.get('/api/v2/trades/stats',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=await archivedReadState(ensureMajorState(await loadEcosystemState()),req.wisdoUser.id,req.query.account_id||'');res.json({ok:true,sync,historyArchive:state.historyArchive,...analyzerFromState(state,req.wisdoUser.id,{accountId:req.query.account_id||'',period:req.query.period||'month'})})});
 
-  app.get('/api/v2/analyzer/portfolio',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=await archivedReadState(ensureMajorState(await loadEcosystemState()),req.wisdoUser.id,req.query.account_id||'');res.json({ok:true,period:req.query.period||'month',sync,...analyzerFromState(state,req.wisdoUser.id,{accountId:req.query.account_id||'',period:req.query.period||'month'})})});
-  app.get('/api/v2/analyzer/trends',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=await archivedReadState(ensureMajorState(await loadEcosystemState()),req.wisdoUser.id,req.query.account_id||'');res.json({ok:true,sync,...buildTrendAnalytics(state,req.wisdoUser.id,req.query.account_id||'')})});
-  app.get('/api/v2/analyzer/heatmap',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=await archivedReadState(ensureMajorState(await loadEcosystemState()),req.wisdoUser.id,req.query.account_id||'');let rows=Object.values(state.trades).filter(t=>String(t.user_id)===String(req.wisdoUser.id)&&t.status==='closed');if(req.query.account_id)rows=rows.filter(t=>String(t.account_id)===String(req.query.account_id));const bySymbol={};for(const t of rows)bySymbol[t.symbol]=(bySymbol[t.symbol]||0)+num(t.pnl);res.json({ok:true,sync,symbols:Object.entries(bySymbol).map(([symbol,pnl])=>({symbol,pnl,trades:rows.filter(t=>t.symbol===symbol).length})).sort((a,b)=>b.pnl-a.pnl),dataSource:rows.length?'mt4_reporter_ledger':'waiting_for_closed_trades'})});
+  app.get('/api/v2/analyzer/portfolio',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=await archivedReadState(ensureMajorState(await loadEcosystemState()),req.wisdoUser.id,req.query.account_id||'');res.json({ok:true,period:req.query.period||'month',sync,historyArchive:state.historyArchive,...analyzerFromState(state,req.wisdoUser.id,{accountId:req.query.account_id||'',period:req.query.period||'month'})})});
+  app.get('/api/v2/analyzer/trends',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=await archivedReadState(ensureMajorState(await loadEcosystemState()),req.wisdoUser.id,req.query.account_id||'');res.json({ok:true,sync,historyArchive:state.historyArchive,...buildTrendAnalytics(state,req.wisdoUser.id,req.query.account_id||'')})});
+  app.get('/api/v2/analyzer/heatmap',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=await archivedReadState(ensureMajorState(await loadEcosystemState()),req.wisdoUser.id,req.query.account_id||'');let rows=Object.values(state.trades).filter(t=>String(t.user_id)===String(req.wisdoUser.id)&&t.status==='closed');if(req.query.account_id)rows=rows.filter(t=>String(t.account_id)===String(req.query.account_id));const bySymbol={};for(const t of rows)bySymbol[t.symbol]=(bySymbol[t.symbol]||0)+num(t.pnl);res.json({ok:true,sync,historyArchive:state.historyArchive,symbols:Object.entries(bySymbol).map(([symbol,pnl])=>({symbol,pnl,trades:rows.filter(t=>t.symbol===symbol).length})).sort((a,b)=>b.pnl-a.pnl),dataSource:rows.length?'mt4_reporter_ledger':'waiting_for_closed_trades'})});
   app.get('/api/v2/analyzer/export.csv',requireUser,async(req,res)=>{const state=await archivedReadState(ensureMajorState(await loadEcosystemState()),req.wisdoUser.id,req.query.account_id||'');const rows=Object.values(state.trades).filter(t=>String(t.user_id)===String(req.wisdoUser.id));const keys=['id','account_id','symbol','side','lot_size','open_price','close_price','pnl','status','opened_at','closed_at'];const csv=[keys.join(','),...rows.map(r=>keys.map(k=>JSON.stringify(r[k]??'')).join(','))].join('\n');res.type('text/csv').set('content-disposition','attachment; filename="wisdo-trades.csv"').send(csv)});
 
   app.get('/api/v2/alerts',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());const uid=String(req.wisdoUser.id);const native=state.alerts[uid]||[];const legacy=(state.notification_events||[]).filter(a=>String(a.userId||a.user_id)===uid).map(a=>({id:a.id,user_id:uid,type:String(a.type||'system').toLowerCase().replace(/\s+/g,'_'),title:a.title||a.type||'WISDO alert',body:a.message||a.body||'',metadata:a.metadata||{},read_at:a.read_at||(a.read_status==='read'?a.createdAt:null),created_at:a.created_at||a.createdAt||nowIso()}));const seen=new Set();const alerts=[...native,...legacy].filter(a=>{const key=String(a.id||a.metadata?.eventKey||`${a.type}:${a.title}:${a.created_at}`);if(seen.has(key))return false;seen.add(key);return !parseBool(req.query.unread_only)||!a.read_at}).sort((a,b)=>new Date(b.created_at||0)-new Date(a.created_at||0)).slice(0,clamp(req.query.limit||250,1,1000));res.json({ok:true,alerts,sync,dataSource:alerts.length?'live_event_ledger':'waiting_for_events',health:Object.values(state.tradingAccounts).filter(a=>String(a.user_id)===uid).map(a=>({accountId:a.id,status:a.status,reporterConnected:a.reporter_connected,terminalConnected:a.terminal_connected,expertEnabled:a.expert_enabled,lastSyncAt:a.last_sync_at}))})});

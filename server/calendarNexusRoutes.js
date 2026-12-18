@@ -50,7 +50,10 @@ export function registerCalendarNexusRoutes(app,{requireUser,loadEcosystemState,
     const acc=initial.tradingAccounts?.[accountId];
     if(!acc||String(acc.user_id)!==uid(req))throw new CalendarError('Trading account not found.',404);
     if(synchronizeLedger)await synchronizeLedger(uid(req),accountId).catch(()=>null);
-    const archive=readTradeArchive?await readTradeArchive(uid(req),accountId).catch(()=>null):null;
+    const reportDay=req.body?.day?validateDay(req.body.day):null;
+    const archiveOptions=reportDay?{from:new Date(Date.parse(reportDay)-86400000).toISOString(),to:new Date(Date.parse(reportDay)+2*86400000).toISOString(),limit:5000}:{};
+    const archive=readTradeArchive?await readTradeArchive(uid(req),accountId,archiveOptions).catch(()=>null):null;
+    if(reportDay&&archive?.truncated)throw new CalendarError('Recorded history for this day exceeds the report limit; no incomplete report was exported.',409);
     return ledgerForAccount(await loadEcosystemState(),uid(req),accountId,zone,archive);
   }
   app.get('/api/v2/calendar/ledger',requireUser,route(async(req,res)=>res.json({ok:true,...await ledger(req)})));

@@ -1315,7 +1315,7 @@ export class Mt4SyncService {
     }
     this.cachePairingRecord(connectedPairingRecord);
     // Record observed growth from the successful authoritative write, not optional enrichment.
-    recordNexusSample(connectionRecord, latestSnapshotRecord);
+    if(!this.repository.mt4Database?.enabled)recordNexusSample(connectionRecord, latestSnapshotRecord);
 
     // Route reconciliation and AI/product ledgers are important but must never hold the
     // MT4 HTTP response open. They run immediately after the authoritative heartbeat.

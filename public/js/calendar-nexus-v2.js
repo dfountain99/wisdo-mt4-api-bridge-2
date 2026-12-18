@@ -15,7 +15,15 @@
     cleanup?.();
     if(!container) return;
     let data=ledger||{account:{},open:[],closed:[],coverage:{}}, selected=dateKey(new Date()),cursor=localDate(selected), view='month',layer='combined', privacy=false, tab='open', query='', google={configured:false,connected:false}, googleEvents=[], googleCalendars=[], importCalendar='', busy=false, status='', googleStatus='', tracker=null, rangeVersion=0, timer=null, disposed=false, dialogEvent=null;
+    let monthArchiveRows=[],monthArchiveCursor=null,monthArchiveKey='',monthArchiveMessage='',monthArchiveBusy=false,ledgerBusy=false;
     const $=q=>container.querySelector(q);
+    const tradeKey=t=>String(t.account_id)+'|'+String(t.external_ticket||t.id);
+    const mergeClosed=(previous,current)=>[...new Map([...previous,...current].map(t=>[tradeKey(t),t])).values()].sort((a,b)=>Date.parse(b.closed_at)-Date.parse(a.closed_at));
+    let priorBase=null,priorMonth=null,mergedView=[];
+    const visibleClosed=()=>{
+      if(priorBase!==data.closed||priorMonth!==monthArchiveRows){priorBase=data.closed;priorMonth=monthArchiveRows;mergedView=mergeClosed(monthArchiveRows,data.closed||[]);}
+      return mergedView;
+    };
     const account=()=>data.account||{};
     const money=v=>{
       if(!finite(v))return '—';if(privacy)return '••••';
@@ -25,10 +33,10 @@
     };
     const compact=v=>{if(privacy)return '••••';const n=Number(v);return (n>0?'+':n<0?'−':'')+new Intl.NumberFormat(undefined,{notation:'compact',maximumFractionDigits:1}).format(Math.abs(n));};
     const stats=rows=>({count:rows.length,net:rows.filter(t=>finite(t.pnl)).reduce((n,t)=>n+Number(t.pnl),0),wins:rows.filter(t=>finite(t.pnl)&&Number(t.pnl)>0).length,losses:rows.filter(t=>finite(t.pnl)&&Number(t.pnl)<0).length,known:rows.filter(t=>finite(t.pnl)).length});
-    const closedOn=day=>data.closed.filter(t=>t.calendar_date===day);
+    const closedOn=day=>visibleClosed().filter(t=>t.calendar_date===day);
     const shownEvents=day=>[...getLocalItems().filter(x=>{const start=x.date||localDay(x.startsAt),end=localDay(x.endsAt);return start===day||(x.type==='event'&&start&&start<day&&end&&day<end);}).map(x=>({id:x.id,title:x.title||x.body||'Note',source:'WISDO',type:x.type,allDay:!String(x.startsAt||'').includes('T'),start:x.startsAt||x.date})),...googleEvents.filter(x=>{const start=localDay(x.start),end=localDay(x.end);return start===day||(start&&start<day&&end&&day<end);}).map(x=>({...x,source:'Google'}))];
     const monthRange=()=>[new Date(cursor.getFullYear(),cursor.getMonth(),1),new Date(cursor.getFullYear(),cursor.getMonth()+1,1)];
-    const monthRows=()=>{const [a,b]=monthRange();return data.closed.filter(t=>t.calendar_date>=dateKey(a)&&t.calendar_date<dateKey(b));};
+    const monthRows=()=>{const [a,b]=monthRange();return visibleClosed().filter(t=>t.calendar_date>=dateKey(a)&&t.calendar_date<dateKey(b));};
     const isLive=()=>{const a=account(),stamp=Date.parse(a.source==='mt4_reporter'?a.reporter_snapshot_at:a.last_sync_at);return Number.isFinite(stamp)&&Date.now()-stamp>=-5000&&Date.now()-stamp<120000;};
     const accountName=()=>account().nickname||accountId||'No account selected';
     const validTarget=()=>accountId&&String(readAccountId())===String(accountId);
@@ -49,7 +57,7 @@
           <div class="nx2-panel-head"><div><small>TRADING PERFORMANCE &amp; SCHEDULE</small><h2 data-nx-month></h2></div><div class="nx2-actions"><button data-nx-action="prev" aria-label="Previous period">‹</button><button data-nx-action="today">Today</button><button data-nx-action="next" aria-label="Next period">›</button></div></div>
           <div class="nx2-options"><div class="nx2-segment"><button data-nx-view="month">Month</button><button data-nx-view="week">Week</button><button data-nx-view="agenda">Agenda</button></div><div class="nx2-segment"><button data-nx-layer="combined">Combined</button><button data-nx-layer="trades">Trades</button><button data-nx-layer="schedule">Schedule</button></div></div>
           <div data-nx-grid></div><div class="nx2-legend"><span><i class="win"></i>Profit</span><span><i class="loss"></i>Loss</span><span><i class="schedule"></i>Event</span><span>— No recorded trades</span></div>
-          <div class="nx2-coverage" data-nx-coverage></div>
+          <div class="nx2-coverage" data-nx-coverage></div><div class="nx2-actions"><button type="button" data-nx-action="history-more" hidden>Load more recorded trades</button><span class="nx2-coverage" data-nx-history-status role="status"></span></div>
         </section>
         <section class="nx2-panel nx2-insight">
           <div class="nx2-panel-head"><div><small>SELECTED DAY</small><h2 data-nx-day></h2></div><button type="button" data-nx-action="replay">Trade Intelligence ↓</button></div>
@@ -84,6 +92,8 @@
       $('[data-nx-target]').textContent=accountName();
       container.querySelectorAll('[data-nx-close]').forEach(b=>b.disabled=busy||!validTarget());
       $('[data-nx-coverage]').textContent=(account().source==='mt4_reporter'&&!account().reporter_ledger_at?'Waiting for trade ledger synchronization. ':!isLive()&&accountId?'Account snapshot is not live. ':'')+(data.coverage?.earliest?'Recorded ledger coverage '+data.coverage.earliest+' to '+data.coverage.latest+' · '+(data.coverage?.archiveAvailable?(data.coverage.archiveTruncated?'Durable history · older pages available.':'Durable history · completeness depends on broker records.'):'Archive unavailable; retained history may be incomplete.'):'No recorded closed trade coverage for this account.');
+      const more=$('[data-nx-action="history-more"]');more.hidden=!(monthArchiveCursor||monthArchiveMessage.startsWith('Archive unavailable'));more.disabled=monthArchiveBusy;more.textContent=monthArchiveCursor?'Load more recorded trades':'Retry month history';
+      $('[data-nx-history-status]').textContent=monthArchiveMessage;
     }
     function renderGrid(){
       const [a,b]=monthRange(),m=stats(monthRows()),max=Math.max(1,...Array.from({length:31},(_,i)=>Math.abs(stats(closedOn(dateKey(new Date(a.getFullYear(),a.getMonth(),i+1)))).net)));
@@ -150,15 +160,44 @@
       catch(e){if(version!==rangeVersion||disposed)return;googleStatus=e.message;googleEvents=[];renderAll();}
     }
     async function refresh({quiet=false}={}){
-      if(busy||disposed||!validTarget())return;
-      try{const next=await refreshLedger();if(disposed||!validTarget())return;data=next;onLedgerUpdated(next);renderAll();if(!quiet)safeNotice('Recorded account ledger refreshed.');refreshTracker();}
-      catch(e){if(!quiet)safeNotice(e.message,'error');}
+      if(busy||ledgerBusy||disposed||!validTarget())return;
+      ledgerBusy=true;
+      try{
+        const next=await refreshLedger();if(disposed||!validTarget())return;
+        if(next.coverage?.archiveAvailable===false&&String(next.account?.id)===String(data.account?.id)){
+          next.closed=mergeClosed(data.closed||[],next.closed||[]).slice(0,4000);
+          next.coverage={...next.coverage,earliest:next.closed.at(-1)?.calendar_date||null,latest:next.closed[0]?.calendar_date||null,closedCount:next.closed.length};
+        }
+        data=next;onLedgerUpdated(next);renderAll();if(!quiet)safeNotice('Recorded account ledger refreshed.');refreshTracker();
+      }catch(e){if(!quiet)safeNotice(e.message,'error');}
+      finally{ledgerBusy=false;}
     }
-    function chooseDay(day){selected=day;cursor=localDate(day);renderAll();selectDay(day);}
+    function currentMonthKey(){return dateKey(monthRange()[0]);}
+    async function loadMonthHistory(more=false){
+      if(disposed||!validTarget())return;
+      const key=currentMonthKey();
+      if(monthArchiveBusy)return;
+      if(!more&&monthArchiveKey===key&&!monthArchiveMessage.startsWith('Archive unavailable'))return;
+      if(monthArchiveKey!==key){monthArchiveRows=[];monthArchiveCursor=null;monthArchiveKey=key;}
+      monthArchiveBusy=true;monthArchiveMessage='Reading recorded history for this month…';renderKpis();
+      try{
+        const [from,to]=monthRange();from.setDate(from.getDate()-7);to.setDate(to.getDate()+7);
+        const params={account_id:String(accountId),from:from.toISOString(),to:to.toISOString(),limit:'500'};
+        if(more&&monthArchiveCursor){params.before_at=monthArchiveCursor.beforeAt;params.before_ticket=monthArchiveCursor.beforeTicket;}
+        const page=await api('/api/v2/trades/history?'+new URLSearchParams(params));
+        if(disposed||!validTarget()||key!==currentMonthKey())return;
+        const rows=(page.rows||[]).filter(t=>String(t.account_id)===String(accountId)&&t.status==='closed'&&Number.isFinite(Date.parse(t.closed_at))).map(t=>({...t,calendar_date:dateKey(new Date(t.closed_at))}));
+        monthArchiveRows=mergeClosed(more?monthArchiveRows:[],rows);
+        monthArchiveCursor=page.next||null;
+        monthArchiveMessage=monthArchiveCursor?'More recorded history is available for this month.':monthArchiveRows.length?'Loaded archived records for this month.':'No additional archived trades for this month.';
+      }catch(e){if(!disposed&&key===currentMonthKey())monthArchiveMessage='Archive unavailable. Previously recorded trades retained; retry month history.';}
+      finally{monthArchiveBusy=false;if(!disposed&&validTarget()){renderAll();if(key!==currentMonthKey())loadMonthHistory();}}
+    }
+    function chooseDay(day){selected=day;cursor=localDate(day);renderAll();selectDay(day);loadMonthHistory();}
     function navigate(step){
       if(view==='week'){const d=localDate(selected);d.setDate(d.getDate()+step*7);selected=dateKey(d);cursor=d;}
       else{cursor=new Date(cursor.getFullYear(),cursor.getMonth()+step,1,12);selected=dateKey(cursor);}
-      renderAll();selectDay(selected);syncGoogle();
+      renderAll();selectDay(selected);syncGoogle();loadMonthHistory();
     }
     function openEvent(event=null){
       const dialog=$('[data-nx-dialog]'),f=$('[data-nx-event-form]');dialogEvent=event;
@@ -210,7 +249,8 @@
       if(a==='prev'||a==='next')return navigate(a==='prev'?-1:1);
       if(a==='today'){chooseDay(dateKey(new Date()));return syncGoogle();}
       if(a==='privacy'){privacy=!privacy;onPrivacy?.(privacy);b.setAttribute('aria-pressed',String(privacy));container.closest('.calendar-nexus')?.classList.toggle('nx2-private',privacy);renderAll();return;}
-      if(a==='refresh'){await refresh();return syncGoogle();}
+      if(a==='refresh'){await refresh();monthArchiveKey='';loadMonthHistory();return syncGoogle();}
+      if(a==='history-more')return loadMonthHistory(Boolean(monthArchiveCursor));
       if(a==='new')return openEvent();
       if(a==='cancel')return $('[data-nx-dialog]').close();
       if(a==='replay')return document.querySelector('#nexus-v3-studio')?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
@@ -224,7 +264,7 @@
         b.disabled=true;try{await api(API+'/report',req('POST',{accountId,day:exportDay,timeZone:tz,includeAmounts}));googleStatus='Trading day report saved (existing report updated if present).';await syncGoogle();}catch(err){safeNotice(err.message,'error');}finally{b.disabled=false;}return;
       }
     });
-    renderAll();selectDay(selected);refreshTracker();
+    renderAll();selectDay(selected);refreshTracker();if(data.coverage?.archiveTruncated||!data.coverage?.archiveAvailable)loadMonthHistory();
     api(API+'/status').then(r=>{if(disposed)return;google=r;const flag=new URLSearchParams(location.search).get('google');googleStatus=flag==='failed'?('Google authorization failed: '+(new URLSearchParams(location.search).get('reason')||'unknown')+'. Check OAuth consent and callback configuration.'):flag==='connected'?'Google connected.':'';renderAll();if(google.connected){loadGoogleCalendars();syncGoogle();}}).catch(err=>{if(!disposed){googleStatus=err.message;renderGoogle();}});
     timer=setInterval(()=>{if(!container.isConnected){clearInterval(timer);disposed=true;return;}if(!document.hidden&&!busy)refresh({quiet:true});},30000);
     cleanup=()=>{disposed=true;clearInterval(timer);rangeVersion++;};
