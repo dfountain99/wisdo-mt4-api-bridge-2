@@ -1,5 +1,5 @@
 #property strict
-#property version   "1.65"
+#property version   "1.66"
 #property description "Culture Coin MT4 Reporter - WISDO sync-account + close-authority copy/manual/profit dashboard"
 
 #include "include/WISDO_CampaignProtocol.mqh"
@@ -90,7 +90,7 @@ input color DashboardWarnColor = clrOrange;
 input color DashboardBadColor = clrTomato;
 input color DashboardTextColor = clrSilver;
 
-string REPORTER_VERSION = "1.65";
+string REPORTER_VERSION = "1.66";
 string STATUS_LABEL = "CultureCoinReporterStatus";
 string DASH_PREFIX = "CEM_WISDO_DASH_";
 string g_lastStatus = "Waiting";
@@ -104,6 +104,9 @@ string g_lastCopyMessage = "";
 int g_lastCopyTicket = -1;
 datetime g_lastSendAt = 0;
 datetime g_lastHistoryBackfillAt = 0;
+int g_historyBackfillOffset = 0, g_historyBackfillNextOffset = 0, g_historyBackfillTotal = -1;
+bool g_historyBackfillComplete = false, g_historyBackfillNextComplete = false;
+datetime g_historyBackfillFinishedAt = 0;
 string g_snapshotStatus = "Waiting";
 string g_snapshotError = "";
 datetime g_lastCommandPollAt = 0;
@@ -587,8 +590,11 @@ string BuildClosedTradesTodayJson(double &dailyClosedPL, string &symbolsSeen, st
    datetime dayStart = StringToTime(TimeToString(TimeCurrent(), TIME_DATE) + " 00:00");
    int batchCount = 0;
 
-   for(int i = OrdersHistoryTotal() - 1; i >= 0; i--)
+   int total = OrdersHistoryTotal();
+   int i;
+   for(i = total - 1 - (backfill ? g_historyBackfillOffset : 0); i >= 0; i--)
    {
+      if(backfill && batchCount >= 200) break;
       if(!OrderSelect(i, SELECT_BY_POS, MODE_HISTORY))
          continue;
 
@@ -598,9 +604,8 @@ string BuildClosedTradesTodayJson(double &dailyClosedPL, string &symbolsSeen, st
 
       if(backfill)
       {
-         if(OrderCloseTime() >= dayStart || OrderCloseTime() < dayStart - 30 * 86400)
+         if(OrderCloseTime() >= dayStart)
             continue;
-         if(batchCount >= 200) break;
       }
       else if(OrderCloseTime() < dayStart)
          continue;
@@ -640,6 +645,11 @@ string BuildClosedTradesTodayJson(double &dailyClosedPL, string &symbolsSeen, st
       AddUniqueInt(magicSeen, OrderMagicNumber());
    }
 
+   if(backfill)
+   {
+      g_historyBackfillNextOffset = total - 1 - i;
+      g_historyBackfillNextComplete = (i < 0);
+   }
    output += "]";
    return output;
 }
@@ -2504,7 +2514,14 @@ bool SendSnapshot()
    if(g_lastNetworkSuccessAt == 0) g_lastStatus = "Connecting";
    UpdateStatusLabel();
 
-   bool includeBackfill = IncludeRecentHistoryBackfill && (IncludeAllTrades || IncludeClosedTradesToday) && (g_lastHistoryBackfillAt == 0 || TimeLocal() - g_lastHistoryBackfillAt >= 300);
+   int historyTotal = OrdersHistoryTotal();
+   if(historyTotal != g_historyBackfillTotal || (g_historyBackfillComplete && TimeLocal() - g_historyBackfillFinishedAt >= 21600))
+   {
+      g_historyBackfillTotal = historyTotal;
+      g_historyBackfillOffset = 0;
+      g_historyBackfillComplete = false;
+   }
+   bool includeBackfill = IncludeRecentHistoryBackfill && (IncludeAllTrades || IncludeClosedTradesToday) && !g_historyBackfillComplete && (g_lastHistoryBackfillAt == 0 || TimeLocal() - g_lastHistoryBackfillAt >= 30);
    string payload = BuildPayload(includeBackfill);
    char postData[];
    char result[];
@@ -2537,7 +2554,13 @@ bool SendSnapshot()
       g_snapshotStatus = "Accepted";
       g_snapshotError = "";
       g_lastSendAt = TimeLocal();
-      if(includeBackfill) g_lastHistoryBackfillAt = TimeLocal();
+      if(includeBackfill)
+      {
+         g_historyBackfillOffset = g_historyBackfillNextOffset;
+         g_historyBackfillComplete = g_historyBackfillNextComplete;
+         g_lastHistoryBackfillAt = TimeLocal();
+         if(g_historyBackfillComplete) g_historyBackfillFinishedAt = TimeLocal();
+      }
       UpdateStatusLabel();
       return true;
    }

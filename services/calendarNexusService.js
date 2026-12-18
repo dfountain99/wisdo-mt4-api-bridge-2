@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { mergeArchivedTrades } from './mt4TradeArchive.js';
 
 export const GOOGLE_CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.app.created';
 const GOOGLE_API = 'https://www.googleapis.com/calendar/v3';
@@ -25,11 +26,11 @@ export function dayInZone(value, zone = 'UTC') {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {timeZone: zone,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(t).map(x => [x.type,x.value]));
   return [p.year,p.month,p.day].join('-');
 }
-export function ledgerForAccount(state, userId, accountId, zone = 'UTC') {
+export function ledgerForAccount(state, userId, accountId, zone = 'UTC', archive = null) {
   zone = validateZone(zone);
   const account = state.tradingAccounts?.[accountId];
   if (!account || String(account.user_id) !== String(userId)) throw new CalendarError('Select a trading account you own.',404);
-  const trades = Object.values(state.trades || {}).filter(t=>String(t.user_id)===String(userId)&&String(t.account_id)===String(accountId));
+  const trades = mergeArchivedTrades(Object.values(state.trades || {}),archive?.rows||[],userId,[accountId]);
   const open = [], closed = [];
   for (const t of trades) {
     if (t.status === 'closed') {
@@ -41,7 +42,7 @@ export function ledgerForAccount(state, userId, accountId, zone = 'UTC') {
   closed.sort((a,b)=>Date.parse(b.closed_at)-Date.parse(a.closed_at));
   return {
     account:{id:String(account.id||accountId),nickname:account.nickname||account.broker||'Trading account',currency:account.currency||null,balance:account.balance??null,equity:account.equity??null,floating_pl:account.floating_pl??null,last_sync_at:account.last_sync_at??null,reporter_snapshot_at:account.reporter_snapshot_at??null,reporter_ledger_at:account.reporter_ledger_at??null,source:account.source??null},
-    open,closed,zone,coverage:{source:'retained_reporter_ledger',complete:false,earliest:closed.at(-1)?.calendar_date||null,latest:closed[0]?.calendar_date||null,closedCount:closed.length}
+    open,closed,zone,coverage:{source:archive?.available?'durable_reporter_archive':'retained_reporter_ledger',complete:false,archiveAvailable:!!archive?.available,archiveTruncated:!!archive?.truncated,next:archive?.next||null,earliest:closed.at(-1)?.calendar_date||null,latest:closed[0]?.calendar_date||null,closedCount:closed.length}
   };
 }
 export function summarizeDay(closed, day) {

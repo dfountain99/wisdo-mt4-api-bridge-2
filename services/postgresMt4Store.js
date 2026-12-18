@@ -1,4 +1,5 @@
 import { getSharedPostgresPool } from './persistenceAdapter.js';
+import { ensureTradeArchive, reporterArchiveRows, archiveFingerprint, writeArchiveRows, observedSample, writeObservedSample } from './mt4TradeArchive.js';
 
 function asBool(value, fallback = false) {
   if (value === undefined || value === null || value === '') return fallback;
@@ -23,6 +24,10 @@ export class PostgresMt4Store {
     this.databaseUrl = databaseUrl;
     this.ssl = asBool(ssl, true);
     this.ready = null;
+    this.archiveFingerprints = new Map();
+    this.sampleBuckets = new Map();
+    this.pruneFlight = null;
+    this.lastPruneAt = 0;
     this.historyPerAccount = intEnv('WISDO_MT4_HISTORY_ACCOUNT_LIMIT', 40, 5, 500);
     this.historyGlobal = intEnv('WISDO_MT4_HISTORY_GLOBAL_LIMIT', 200, 20, 5000);
     this.deadlockRetries = intEnv('WISDO_MT4_DB_DEADLOCK_RETRIES', 3, 0, 8);
@@ -37,7 +42,7 @@ export class PostgresMt4Store {
 
   async initialize() {
     if (!this.enabled) return false;
-    if (!this.ready) this.ready = this.#initialize();
+    if (!this.ready) this.ready = this.#initialize().catch(error => { this.ready = null; throw error; });
     return this.ready;
   }
 
@@ -100,6 +105,7 @@ export class PostgresMt4Store {
       create index if not exists wisdo_mt4_history_account_idx on wisdo_mt4_snapshot_history(account_id, received_at desc, id desc);
       create index if not exists wisdo_mt4_history_user_idx on wisdo_mt4_snapshot_history(discord_user_id, received_at desc, id desc);
     `);
+    await ensureTradeArchive(pool);
     await this.importLegacyIfEmpty(pool);
     return true;
   }
@@ -188,12 +194,23 @@ export class PostgresMt4Store {
     }
   }
 
+  scheduleHistoryPrune(pool) {
+    if (this.pruneFlight || Date.now() - this.lastPruneAt < 60000 || Number(pool.waitingCount || 0)>0) return;
+    this.lastPruneAt = Date.now();
+    // Maintenance must never delay a successful MT4 acknowledgment or build an unbounded queue.
+    this.pruneFlight = Promise.resolve().then(()=>this.pruneGlobalHistory(pool)).catch(()=>false).finally(()=>{this.pruneFlight=null;});
+  }
+
   async persistSnapshot({ pairingRecord, connectionRecord, latestSnapshotRecord, settings, tracking, historyRecord = null, appendHistory = false }) {
     await this.initialize();
     const pool = await this.pool();
     const receivedAt = latestSnapshotRecord?.receivedAt || new Date().toISOString();
     const accountId = String(connectionRecord?.accountId || '').trim();
     let lastError = null;
+    const owner=String(connectionRecord?.discordUserId||''),archiveKey=JSON.stringify([owner,accountId]);
+    const archiveRows=reporterArchiveRows(connectionRecord,latestSnapshotRecord);
+    const fingerprint=archiveRows.length?archiveFingerprint(archiveRows):null;
+    const sample=observedSample(connectionRecord,latestSnapshotRecord);
 
     for (let attempt = 0; attempt <= this.deadlockRetries; attempt += 1) {
       const client = await pool.connect();
@@ -244,16 +261,25 @@ export class PostgresMt4Store {
           `, [connectionRecord.accountId, JSON.stringify(tracking)]);
         }
 
+        // Persist closed tickets and real account measurements before acknowledging the snapshot.
+        // Repeated history pages are skipped only after a successful commit; database uniqueness
+        // remains the authority across restarts and multiple instances.
+        if (fingerprint && this.archiveFingerprints.get(archiveKey)!==fingerprint)
+          await writeArchiveRows(client,owner,accountId,archiveRows);
+        if (sample && this.sampleBuckets.get(archiveKey)!==sample[2]) await writeObservedSample(client,sample);
+
         if (appendHistory && historyRecord) {
           await client.query('insert into wisdo_mt4_snapshot_history(account_id, discord_user_id, received_at, record) values($1,$2,$3::timestamptz,$4::jsonb)', [connectionRecord.accountId, connectionRecord.discordUserId, historyRecord.receivedAt || receivedAt, JSON.stringify(historyRecord)]);
           await client.query(`delete from wisdo_mt4_snapshot_history where account_id=$1 and id not in (select id from wisdo_mt4_snapshot_history where account_id=$1 order by received_at desc,id desc limit $2)`, [connectionRecord.accountId, this.historyPerAccount]);
         }
 
         await client.query('commit');
+        if(fingerprint){this.archiveFingerprints.set(archiveKey,fingerprint);if(this.archiveFingerprints.size>2000)this.archiveFingerprints.delete(this.archiveFingerprints.keys().next().value);}
+        if(sample){this.sampleBuckets.set(archiveKey,sample[2]);if(this.sampleBuckets.size>2000)this.sampleBuckets.delete(this.sampleBuckets.keys().next().value);}
         client.release();
         // Global pruning is intentionally outside the authoritative snapshot
         // transaction and protected by a non-blocking advisory lock.
-        if (appendHistory && historyRecord) await this.pruneGlobalHistory(pool).catch(() => false);
+        if (appendHistory && historyRecord) this.scheduleHistoryPrune(pool);
         return latestSnapshotRecord;
       } catch (error) {
         lastError = error;
@@ -371,14 +397,14 @@ export class PostgresMt4Store {
     return result.rows.map((row) => row.record);
   }
 
-  async importState(state = {}, { pool = null, replace = true } = {}) {
+  async importState(state = {}, { pool = null, replace = true, metadataOnly = false } = {}) {
     if (!this.enabled) return state;
     if (!pool) await this.initialize();
     const db = pool || await this.pool();
     const client = await db.connect();
     try {
       await client.query('begin');
-      if (replace) {
+      if (replace && !metadataOnly) {
         await client.query('delete from wisdo_mt4_pairings');
         await client.query('delete from wisdo_mt4_accounts');
         await client.query('delete from wisdo_mt4_active_accounts');
@@ -396,7 +422,7 @@ export class PostgresMt4Store {
         if (!connection.discordUserId || !connection.accountNumber) continue;
         const latest = obj(state.latestSnapshotsByAccountId)[connection.accountId] || null;
         const settings = obj(state.accountSettingsByAccountId)[connection.accountId] || {};
-        await client.query(`insert into wisdo_mt4_accounts(account_id,discord_user_id,account_number,broker_server,status,connection,settings,latest_snapshot,connected_at,last_sync_at,updated_at) values($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb,$9::timestamptz,$10::timestamptz,now()) on conflict(account_id) do update set discord_user_id=excluded.discord_user_id,account_number=excluded.account_number,broker_server=excluded.broker_server,status=excluded.status,connection=excluded.connection,settings=excluded.settings,latest_snapshot=coalesce(excluded.latest_snapshot,wisdo_mt4_accounts.latest_snapshot),connected_at=coalesce(wisdo_mt4_accounts.connected_at,excluded.connected_at),last_sync_at=coalesce(excluded.last_sync_at,wisdo_mt4_accounts.last_sync_at),updated_at=now()`, [connection.accountId, connection.discordUserId, String(connection.accountNumber), connection.brokerServer || connection.server || '', connection.status || 'connected', JSON.stringify(connection), JSON.stringify(settings), latest ? JSON.stringify(latest) : null, connection.connectedAt || null, latest?.receivedAt || connection.lastSyncAt || null]);
+        await client.query(`insert into wisdo_mt4_accounts(account_id,discord_user_id,account_number,broker_server,status,connection,settings,latest_snapshot,connected_at,last_sync_at,updated_at) values($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb,$9::timestamptz,$10::timestamptz,now()) on conflict(account_id) do update set discord_user_id=excluded.discord_user_id,account_number=excluded.account_number,broker_server=excluded.broker_server,status=${metadataOnly?"case when wisdo_mt4_accounts.latest_snapshot is not null then wisdo_mt4_accounts.status else excluded.status end":"excluded.status"},connection=${metadataOnly?"wisdo_mt4_accounts.connection || (excluded.connection - 'lastSyncAt' - 'connectedAt' - 'status')":"excluded.connection"},settings=excluded.settings,latest_snapshot=${metadataOnly?"wisdo_mt4_accounts.latest_snapshot":"coalesce(excluded.latest_snapshot,wisdo_mt4_accounts.latest_snapshot)"},connected_at=coalesce(wisdo_mt4_accounts.connected_at,excluded.connected_at),last_sync_at=${metadataOnly?"wisdo_mt4_accounts.last_sync_at":"coalesce(excluded.last_sync_at,wisdo_mt4_accounts.last_sync_at)"},updated_at=now()${metadataOnly?' where wisdo_mt4_accounts.discord_user_id=excluded.discord_user_id':''}`, [connection.accountId, connection.discordUserId, String(connection.accountNumber), connection.brokerServer || connection.server || '', connection.status || 'connected', JSON.stringify(connection), JSON.stringify(settings), !metadataOnly && latest ? JSON.stringify(latest) : null, connection.connectedAt || null, metadataOnly ? null : latest?.receivedAt || connection.lastSyncAt || null]);
       }
       for (const [userId, accountId] of Object.entries(obj(state.activeAccountByUserId))) {
         await client.query('insert into wisdo_mt4_active_accounts(discord_user_id,account_id,updated_at) values($1,$2,now()) on conflict(discord_user_id) do update set account_id=excluded.account_id,updated_at=now()', [userId, accountId]);
@@ -404,7 +430,7 @@ export class PostgresMt4Store {
       for (const [accountId, tracking] of Object.entries(obj(state.signalTrackingByAccountId))) {
         await client.query('insert into wisdo_mt4_signal_tracking(account_id,tracking,updated_at) values($1,$2::jsonb,now()) on conflict(account_id) do update set tracking=excluded.tracking,updated_at=now()', [accountId, JSON.stringify(tracking)]);
       }
-      for (const record of arr(state.snapshotHistory).slice(0, this.historyGlobal)) {
+      for (const record of (metadataOnly ? [] : arr(state.snapshotHistory).slice(0, this.historyGlobal))) {
         if (!record?.accountId || !record?.discordUserId) continue;
         await client.query('insert into wisdo_mt4_snapshot_history(account_id,discord_user_id,received_at,record) values($1,$2,$3::timestamptz,$4::jsonb)', [record.accountId, record.discordUserId, record.receivedAt || new Date().toISOString(), JSON.stringify(record)]);
       }
@@ -416,15 +442,15 @@ export class PostgresMt4Store {
     } finally { client.release(); }
   }
 
-  async exportState() {
+  async exportState({ includeSnapshots = true, includeHistory = true } = {}) {
     await this.initialize();
     const pool = await this.pool();
     const [pairings, accounts, active, tracking, history] = await Promise.all([
       pool.query('select pairing_code, record from wisdo_mt4_pairings'),
-      pool.query('select * from wisdo_mt4_accounts'),
+      pool.query(includeSnapshots?'select * from wisdo_mt4_accounts':'select account_id,discord_user_id,connection,settings from wisdo_mt4_accounts'),
       pool.query('select discord_user_id, account_id from wisdo_mt4_active_accounts'),
       pool.query('select account_id, tracking from wisdo_mt4_signal_tracking'),
-      pool.query('select record from wisdo_mt4_snapshot_history order by received_at desc,id desc limit $1', [this.historyGlobal]),
+      includeHistory ? pool.query('select record from wisdo_mt4_snapshot_history order by received_at desc,id desc limit $1', [this.historyGlobal]) : Promise.resolve({rows:[]}),
     ]);
     const state = {
       pairingCodes: Object.fromEntries(pairings.rows.map((row) => [row.pairing_code, row.record])),

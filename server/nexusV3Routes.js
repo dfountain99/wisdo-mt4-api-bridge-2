@@ -3,7 +3,7 @@ import {observedPoint,trajectory,pressureForAccount,validateHold,holdCommandKey}
 import {nexusPool,readNexusArchive} from '../services/nexusTelemetryStore.js';
 import {HistoricalMarketDataService} from '../services/historicalMarketDataService.js';
 
-export function registerNexusV3Routes(app,{requireUser,loadEcosystemState,mt4CommandService,config,logger,openPool=nexusPool,readArchive=readNexusArchive,historicalData=null,synchronizeLedger=null,readReporterHistory=null}){
+export function registerNexusV3Routes(app,{requireUser,loadEcosystemState,mt4CommandService,config,logger,openPool=nexusPool,readArchive=readNexusArchive,historicalData=null,synchronizeLedger=null,readReporterHistory=null,readTradeArchive=null}){
   const P='/api/v3/nexus',uid=req=>String(req.wisdoUser.id);
   const historical=historicalData||new HistoricalMarketDataService(config,{logger,timeoutMs:9000});
   const route=fn=>async(req,res)=>{res.setHeader('Cache-Control','no-store');try{await fn(req,res);}catch(e){const status=e instanceof CalendarError?e.status:503;logger?.warn?.('Nexus V3 request failed',{status});if(!res.headersSent)res.status(status).json({ok:false,error:e instanceof CalendarError?e.message:'Nexus service unavailable. Refresh before retrying.'});}};
@@ -34,7 +34,7 @@ export function registerNexusV3Routes(app,{requireUser,loadEcosystemState,mt4Com
     if(!['1d','7d','30d','90d','all'].includes(period))throw new CalendarError('Unknown trajectory range.');
     await owned(req,id); // authorize before contacting the Reporter store
     if(synchronizeLedger)await synchronizeLedger(uid(req),id).catch(()=>null);
-    const {state,account}=await owned(req,id),ledger=ledgerForAccount(state,uid(req),id,zone);
+    const {state,account}=await owned(req,id),ledger=ledgerForAccount(state,uid(req),id,zone,readTradeArchive?await readTradeArchive(uid(req),id).catch(()=>null):null);
     let archive=[],archiveReady=true,hold=null;
     try{archive=await readArchive(uid(req),id,period,zone);hold=await reconcile(await openPool(),uid(req),id,state);}catch{archiveReady=false;}
     const retained=(state.accountTelemetry?.[id]||[]).map(p=>observedPoint(p)).filter(Boolean),latest=account.source==='mt4_reporter'&&!account.reporter_snapshot_at?null:observedPoint({...account,receivedAt:account.reporter_snapshot_at||account.last_sync_at},'current');
@@ -73,7 +73,7 @@ export function registerNexusV3Routes(app,{requireUser,loadEcosystemState,mt4Com
   }));
   app.get(P+'/candles',requireUser,route(async(req,res)=>{
     const id=String(req.query.account_id||''),zone=validateZone(req.query.time_zone||'UTC'),day=validateDay(String(req.query.day||'')),symbol=String(req.query.symbol||'');
-    const {state}=await owned(req,id),ledger=ledgerForAccount(state,uid(req),id,zone);
+    const {state}=await owned(req,id),ledger=ledgerForAccount(state,uid(req),id,zone,readTradeArchive?await readTradeArchive(uid(req),id).catch(()=>null):null);
     if(!ledger.closed.some(t=>t.calendar_date===day&&t.symbol===symbol))throw new CalendarError('No recorded trades for this symbol and day.',404);
     if(!/^[A-Za-z0-9._:/-]{1,40}$/.test(symbol))throw new CalendarError('Unsupported broker symbol.');
     const start=new Date(Date.parse(day)-86400000).toISOString(),end=new Date(Date.parse(day)+2*86400000).toISOString();
