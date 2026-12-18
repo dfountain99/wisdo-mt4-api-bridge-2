@@ -349,6 +349,12 @@ export class PostgresMt4Store {
   }
 
   async getLatestSnapshot(discordUserId, accountId = null) {
+    if (accountId) {
+      await this.initialize();
+      const pool = await this.pool();
+      const result = await pool.query('select latest_snapshot from wisdo_mt4_accounts where discord_user_id=$1 and account_id=$2 limit 1', [String(discordUserId || ''), String(accountId)]);
+      return result.rows[0]?.latest_snapshot || null;
+    }
     const connection = await this.getConnection(discordUserId, accountId);
     return connection?.latestSnapshot || null;
   }

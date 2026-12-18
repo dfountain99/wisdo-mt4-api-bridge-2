@@ -1,4 +1,5 @@
 import { normalizeCampaignControl } from './campaignControlContract.js';
+import { recordNexusSample } from './nexusTelemetryStore.js';
 import { createHmac, randomInt } from 'node:crypto';
 import { getHeapStatistics } from 'node:v8';
 
@@ -272,10 +273,16 @@ export class Mt4SyncService {
         floatingPL: snapshot.floatingPL,
         dailyClosedPL: snapshot.dailyClosedPL,
         openTradeCount: snapshot.openTradeCount,
+        openTradesComplete: snapshot.openTradesComplete,
+        magicNumberFilter: snapshot.magicNumberFilter,
+        symbolFilter: snapshot.symbolFilter,
+        currency: snapshot.currency,
+        reporterVersion: snapshot.reporterVersion,
         terminalConnected: snapshot.terminalConnected,
         expertEnabled: snapshot.expertEnabled,
         openTrades: (Array.isArray(snapshot.openTrades) ? snapshot.openTrades : []).slice(0, maxTrades).map(compactTrade),
         closedTradesToday: (Array.isArray(snapshot.closedTradesToday) ? snapshot.closedTradesToday : []).slice(0, maxTrades).map(compactTrade),
+        closedTradesHistory: (Array.isArray(snapshot.closedTradesHistory) ? snapshot.closedTradesHistory : []).slice(0, 200).map(compactTrade),
       },
     };
   }
@@ -310,7 +317,9 @@ export class Mt4SyncService {
         this.postSnapshotQueueByAccount.delete(accountId);
         const pressure = currentHeapPressure();
         const skipAt = Math.max(0.45, Math.min(0.90, Number(process.env.WISDO_POST_SNAPSHOT_SKIP_HEAP_RATIO || 0.62)));
-        if (pressure >= skipAt) {
+        // Under critical pressure rely on the authoritative persisted snapshot and read repair.
+        // Ordinary relay pressure disables enrichment, not the trade ledger.
+        if (pressure >= Math.max(0.85, skipAt)) {
           logger.warn('Noncritical post-snapshot enrichment skipped under heap pressure.', {
             accountId,
             heapPressure: Number(pressure.toFixed(3)),
@@ -318,17 +327,18 @@ export class Mt4SyncService {
           });
           continue;
         }
-        if (this.wisdoMemoryService?.updateFromSnapshot && (!lowMemoryRelayMode() || pressure < 0.50)) {
+        const lightweight = lowMemoryRelayMode() || pressure >= skipAt;
+        if (this.productEventSink?.ingestSnapshot) {
+          await this.productEventSink.ingestSnapshot({ ...event, lowMemoryRelayMode: lightweight }).catch((error) => {
+            logger.warn('WISDO product ledger update failed after MT4 sync.', { accountId, message: error.message });
+          });
+        }
+        if (this.wisdoMemoryService?.updateFromSnapshot && pressure < skipAt && (!lightweight || pressure < 0.50)) {
           await this.wisdoMemoryService.updateFromSnapshot(event).catch((error) => {
             logger.warn('WISDO memory update failed after MT4 sync.', { accountId, message: error.message });
           });
         }
-        if (this.productEventSink?.ingestSnapshot) {
-          await this.productEventSink.ingestSnapshot({ ...event, lowMemoryRelayMode: lowMemoryRelayMode() }).catch((error) => {
-            logger.warn('WISDO product ledger update failed after MT4 sync.', { accountId, message: error.message });
-          });
-        }
-        if (this.wisdoPlanMonitorService?.ingestSnapshot) {
+        if (this.wisdoPlanMonitorService?.ingestSnapshot && pressure < skipAt) {
           await this.wisdoPlanMonitorService.ingestSnapshot(event).catch((error) => logger.warn('WISDO Daily Plan monitor failed after MT4 sync.', { accountId, message: error.message }));
         }
       }
@@ -961,6 +971,7 @@ export class Mt4SyncService {
       campaignControl: normalizeCampaignControl(payload.campaignControl),
       magicNumberFilter: toInteger(payload.magicNumberFilter) || 0,
       symbolFilter: String(payload.symbolFilter || '').trim(),
+      currency: String(payload.currency || '').trim().slice(0, 12),
       balance: toNumber(payload.balance),
       equity: toNumber(payload.equity),
       margin: toNumber(payload.margin),
@@ -969,6 +980,7 @@ export class Mt4SyncService {
       floatingPL: toNumber(payload.floatingPL),
       dailyClosedPL: toNumber(payload.dailyClosedPL),
       openTradeCount: toInteger(payload.openTradeCount) || 0,
+      openTradesComplete: Array.isArray(payload.openTrades) && toInteger(payload.openTradeCount) !== null && payload.openTradesComplete !== false,
       buyTradeCount: toInteger(payload.buyTradeCount) || 0,
       sellTradeCount: toInteger(payload.sellTradeCount) || 0,
       totalLots: toNumber(payload.totalLots),
@@ -980,6 +992,9 @@ export class Mt4SyncService {
       closedTradesToday: Array.isArray(payload.closedTradesToday)
         ? payload.closedTradesToday.map((trade) => normalizeTrade(trade, true)).filter(Boolean)
         : [],
+      closedTradesHistory: Array.isArray(payload.closedTradesHistory)
+        ? payload.closedTradesHistory.slice(0, 200).map(trade => normalizeTrade(trade, true)).filter(trade => trade?.ticket != null && trade.closeTime && ['buy','sell'].includes(trade.type))
+        : undefined,
       timestamp: toIsoStringOrNull(payload.timestamp) || new Date().toISOString(),
       terminalConnected: toBoolean(payload.terminalConnected, true),
       expertEnabled: toBoolean(payload.expertEnabled, true),
@@ -1176,6 +1191,13 @@ export class Mt4SyncService {
       ? await this.repository.getMt4SnapshotContext(accountId, pairingRecord.discordUserId)
       : { connection: null, settings: {}, tracking: null, activeAccountId: null };
     const existingConnection = snapshotContext.connection || null;
+    // Keep the last bounded history batch with the latest row, so coalesced enrichment or
+    // process restarts do not lose it before the website can recover the trade history.
+    const previousRecord = snapshotContext.latestSnapshot;
+    if (!snapshot.closedTradesHistory && String(previousRecord?.discordUserId || '') === String(pairingRecord.discordUserId) &&
+        String(previousRecord?.accountId || '') === accountId) {
+      snapshot.closedTradesHistory = (previousRecord.snapshot?.closedTradesHistory || []).slice(0, 200);
+    }
     const lockedAccountNumber = pairingRecord.accountNumber;
 
     if (lockedAccountNumber && String(lockedAccountNumber) !== String(snapshot.accountNumber)) {
@@ -1292,6 +1314,8 @@ export class Mt4SyncService {
       while (this.lastHistoryAtByAccount.size > 1500) this.lastHistoryAtByAccount.delete(this.lastHistoryAtByAccount.keys().next().value);
     }
     this.cachePairingRecord(connectedPairingRecord);
+    // Record observed growth from the successful authoritative write, not optional enrichment.
+    recordNexusSample(connectionRecord, latestSnapshotRecord);
 
     // Route reconciliation and AI/product ledgers are important but must never hold the
     // MT4 HTTP response open. They run immediately after the authoritative heartbeat.

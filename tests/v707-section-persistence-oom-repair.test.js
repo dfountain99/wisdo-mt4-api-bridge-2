@@ -57,7 +57,7 @@ test('Reporter product ingestion persists named sections instead of the full eco
   const api = source('server/apiServer.js');
   assert.match(routes, /REPORTER_PRODUCT_SECTIONS/);
   assert.match(routes, /REPORTER_PRODUCT_CORE_SECTIONS/);
-  assert.match(routes, /lowMemoryRelayMode \? REPORTER_PRODUCT_CORE_SECTIONS : REPORTER_PRODUCT_FULL_SECTIONS/);
+  assert.match(routes, /lowMemoryRelayMode \? REPORTER_PRODUCT_LEDGER_SECTIONS : REPORTER_PRODUCT_FULL_SECTIONS/);
   assert.match(api, /saveEcosystemState\.sections/);
   assert.match(api, /shouldProcessRank/);
   assert.match(api, /WISDO_RANK_PROCESS_MIN_INTERVAL_MS/);

@@ -3,7 +3,7 @@ import {observedPoint,trajectory,pressureForAccount,validateHold,holdCommandKey}
 import {nexusPool,readNexusArchive} from '../services/nexusTelemetryStore.js';
 import {HistoricalMarketDataService} from '../services/historicalMarketDataService.js';
 
-export function registerNexusV3Routes(app,{requireUser,loadEcosystemState,mt4CommandService,config,logger,openPool=nexusPool,readArchive=readNexusArchive,historicalData=null}){
+export function registerNexusV3Routes(app,{requireUser,loadEcosystemState,mt4CommandService,config,logger,openPool=nexusPool,readArchive=readNexusArchive,historicalData=null,synchronizeLedger=null,readReporterHistory=null}){
   const P='/api/v3/nexus',uid=req=>String(req.wisdoUser.id);
   const historical=historicalData||new HistoricalMarketDataService(config,{logger,timeoutMs:9000});
   const route=fn=>async(req,res)=>{res.setHeader('Cache-Control','no-store');try{await fn(req,res);}catch(e){const status=e instanceof CalendarError?e.status:503;logger?.warn?.('Nexus V3 request failed',{status});if(!res.headersSent)res.status(status).json({ok:false,error:e instanceof CalendarError?e.message:'Nexus service unavailable. Refresh before retrying.'});}};
@@ -32,11 +32,20 @@ export function registerNexusV3Routes(app,{requireUser,loadEcosystemState,mt4Com
   app.get(P+'/overview',requireUser,route(async(req,res)=>{
     const id=String(req.query.account_id||''),zone=validateZone(req.query.time_zone||'UTC'),period=String(req.query.period||'7d');
     if(!['1d','7d','30d','90d','all'].includes(period))throw new CalendarError('Unknown trajectory range.');
+    await owned(req,id); // authorize before contacting the Reporter store
+    if(synchronizeLedger)await synchronizeLedger(uid(req),id).catch(()=>null);
     const {state,account}=await owned(req,id),ledger=ledgerForAccount(state,uid(req),id,zone);
     let archive=[],archiveReady=true,hold=null;
     try{archive=await readArchive(uid(req),id,period,zone);hold=await reconcile(await openPool(),uid(req),id,state);}catch{archiveReady=false;}
-    const retained=(state.accountTelemetry?.[id]||[]).map(p=>observedPoint(p)).filter(Boolean),latest=observedPoint(account,'current');
-    const history=trajectory([...archive,...retained,latest],zone,period);
+    const retained=(state.accountTelemetry?.[id]||[]).map(p=>observedPoint(p)).filter(Boolean),latest=account.source==='mt4_reporter'&&!account.reporter_snapshot_at?null:observedPoint({...account,receivedAt:account.reporter_snapshot_at||account.last_sync_at},'current');
+    // Recover actual recorded measurements even if product enrichment was previously skipped.
+    let reporterPoints=[];
+    if(readReporterHistory)try {
+      const records=await readReporterHistory(uid(req),id);
+      reporterPoints=(Array.isArray(records)?records:[]).filter(r=>String(r.accountId||'')===id&&String(r.discordUserId||'')===uid(req))
+        .map(r=>observedPoint({...r.snapshot,receivedAt:r.receivedAt},'reporter-history')).filter(Boolean);
+    }catch{}
+    const history=trajectory([...archive,...reporterPoints,...retained,latest],zone,period);
     const pressure=pressureForAccount(account,ledger.open,{loss:req.query.loss_budget,margin:req.query.margin_budget,stop:req.query.stop_budget});
     res.json({ok:true,history:{...history,archiveReady},pressure,hold,account:{id,currency:account.currency||null,balance:account.balance??null,equity:account.equity??null,lastSyncAt:account.last_sync_at||null}});
   }));

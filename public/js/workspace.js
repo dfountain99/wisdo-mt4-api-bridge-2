@@ -323,6 +323,18 @@
     return Date.now() - new Date(account.last_sync_at).getTime() < 5 * 60 * 1000;
   }
 
+  function snapshotFresh(account) {
+    const mt4=['mt4','mt5'].includes(String(account?.platform||'').toLowerCase()) || account?.source==='mt4_reporter';
+    const stamp=Date.parse((mt4?account?.reporter_snapshot_at:account?.last_sync_at) || '');
+    return Number.isFinite(stamp) && Date.now()-stamp>=-5000 && Date.now()-stamp<120000;
+  }
+
+  function reporterDataLabel(account) {
+    if (!snapshotFresh(account)) return account.reporter_connected || reporterFresh(account) ? 'Connected · data waiting' : (account.status || 'waiting');
+    const lag=Date.parse(account.reporter_snapshot_at)-Date.parse(account.reporter_ledger_at || '');
+    return Number.isFinite(lag) && lag<=30000 ? 'Live data' : 'Snapshot live · ledger catching up';
+  }
+
   function deskRole(account = {}) {
     const role = String(account.desk_role || account.role || 'private').toLowerCase();
     if (['master', 'leader', 'culture_lead', 'lead'].includes(role)) return 'lead';
@@ -345,7 +357,7 @@
 
   function accountLabel(account) {
     const base = account.nickname || account.broker || account.platform || 'Trading account';
-    const status = account.reporter_connected || reporterFresh(account) ? 'LIVE' : account.status === 'awaiting_reporter' ? 'PAIR' : String(account.status || '').toUpperCase();
+    const status = account.status === 'awaiting_reporter' ? 'PAIR' : reporterDataLabel(account).toUpperCase();
     return `${base} · ${account.account_number || account.id} · ${roleLabel(account)} · ${status}`;
   }
 
@@ -372,7 +384,7 @@
       };
     }
     const status = document.querySelector('#workspace-account-status');
-    if (status) status.textContent = `${accounts.filter((account) => account.reporter_connected || reporterFresh(account)).length}/${accounts.length} Reporter accounts live`;
+    if (status) status.textContent = `${accounts.filter(snapshotFresh).length}/${accounts.length} data feeds live · ${accounts.filter(account=>account.reporter_connected||reporterFresh(account)).length} connected`;
     window.dispatchEvent(new CustomEvent('wisdo:accounts-ready', {
       detail: { accounts, selectedAccountId: selector?.value || '' },
     }));
@@ -389,7 +401,7 @@
     if (!account) return '';
     const freshness = account.reporter_connected || reporterFresh(account);
     return `<section class="selected-account-banner card">
-      <div><span class="eyebrow">Selected account</span><h3>${html(account.nickname || account.broker || account.platform)} · ${html(account.account_number)}</h3><p class="muted">${html(account.server || 'server pending')} · ${html(account.role)} · ${freshness ? 'Reporter live' : html(account.status || 'waiting')}</p></div>
+      <div><span class="eyebrow">Selected account</span><h3>${html(account.nickname || account.broker || account.platform)} · ${html(account.account_number)}</h3><p class="muted">${html(account.server || 'server pending')} · ${html(account.role)} · ${html(reporterDataLabel(account))}</p></div>
       <div class="mini-metrics"><div><small>Balance</small><strong>${money(account.balance)}</strong></div><div><small>Equity</small><strong>${money(account.equity)}</strong></div><div><small>Floating</small><strong class="${Number(account.floating_pl || 0) >= 0 ? 'green' : 'red'}">${money(account.floating_pl)}</strong></div><div><small>Open</small><strong>${Number(account.open_trades || 0)}</strong></div></div>
     </section>`;
   }
@@ -485,7 +497,7 @@
       <div class="grid3">${accounts.length ? accounts.map((account) => {
         const warnings = account.capabilityWarnings || [];
         return `<article class="card account-card">
-          <div class="card-head"><span class="status-pill ${account.reporter_connected || reporterFresh(account) ? 'connected' : 'waiting'}">${account.reporter_connected || reporterFresh(account) ? 'Reporter live' : html(account.status || 'waiting')}</span><span class="muted">${html(String(account.platform || 'mt4').toUpperCase())}</span></div>
+          <div class="card-head"><span class="status-pill ${snapshotFresh(account) ? 'connected' : 'waiting'}">${html(reporterDataLabel(account))}</span><span class="muted">${html(String(account.platform || 'mt4').toUpperCase())}</span></div>
           <h3>${html(account.nickname || account.broker || account.platform)} · ${html(account.account_number)}</h3>
           <p>${html(roleLabel(account))} · ${html(account.server || 'server pending')}</p>
           <div class="capability-row"><span class="status-pill ${account.canLead ? 'connected' : 'waiting'}">Lead ${account.canLead ? '✓' : '—'}</span><span class="status-pill ${account.canReceive ? 'connected' : 'waiting'}">Receive ${account.canReceive ? '✓' : '—'}</span><span class="status-pill ${account.canExecute ? 'connected' : 'waiting'}">Execute ${account.canExecute ? '✓' : '—'}</span></div>

@@ -1,5 +1,5 @@
 #property strict
-#property version   "1.64"
+#property version   "1.65"
 #property description "Culture Coin MT4 Reporter - WISDO sync-account + close-authority copy/manual/profit dashboard"
 
 #include "include/WISDO_CampaignProtocol.mqh"
@@ -23,6 +23,7 @@ input string SymbolFilter = "";
 input bool IncludeAllTrades = true;
 input bool IncludeOpenTrades = true;
 input bool IncludeClosedTradesToday = true;
+input bool IncludeRecentHistoryBackfill = true;
 input string EAName = "";
 input string EAVersion = "";
 input string ApiKey = "";
@@ -89,7 +90,7 @@ input color DashboardWarnColor = clrOrange;
 input color DashboardBadColor = clrTomato;
 input color DashboardTextColor = clrSilver;
 
-string REPORTER_VERSION = "1.64";
+string REPORTER_VERSION = "1.65";
 string STATUS_LABEL = "CultureCoinReporterStatus";
 string DASH_PREFIX = "CEM_WISDO_DASH_";
 string g_lastStatus = "Waiting";
@@ -102,6 +103,9 @@ double g_pendingCampaignRequestId = 0;
 string g_lastCopyMessage = "";
 int g_lastCopyTicket = -1;
 datetime g_lastSendAt = 0;
+datetime g_lastHistoryBackfillAt = 0;
+string g_snapshotStatus = "Waiting";
+string g_snapshotError = "";
 datetime g_lastCommandPollAt = 0;
 datetime g_lastSnapshotAt = 0;
 datetime g_lastFastPollAt = 0;
@@ -576,11 +580,12 @@ string BuildOpenTradesJson(int &openTradeCount, int &buyTradeCount, int &sellTra
    return output;
 }
 
-string BuildClosedTradesTodayJson(double &dailyClosedPL, string &symbolsSeen, string &magicSeen)
+string BuildClosedTradesTodayJson(double &dailyClosedPL, string &symbolsSeen, string &magicSeen, bool backfill = false)
 {
    string output = "[";
    dailyClosedPL = 0.0;
    datetime dayStart = StringToTime(TimeToString(TimeCurrent(), TIME_DATE) + " 00:00");
+   int batchCount = 0;
 
    for(int i = OrdersHistoryTotal() - 1; i >= 0; i--)
    {
@@ -591,7 +596,13 @@ string BuildClosedTradesTodayJson(double &dailyClosedPL, string &symbolsSeen, st
       if(orderType != OP_BUY && orderType != OP_SELL)
          continue;
 
-      if(OrderCloseTime() < dayStart)
+      if(backfill)
+      {
+         if(OrderCloseTime() >= dayStart || OrderCloseTime() < dayStart - 30 * 86400)
+            continue;
+         if(batchCount >= 200) break;
+      }
+      else if(OrderCloseTime() < dayStart)
          continue;
 
       if(!PassTradeFilters(OrderSymbol(), OrderMagicNumber()))
@@ -623,6 +634,7 @@ string BuildClosedTradesTodayJson(double &dailyClosedPL, string &symbolsSeen, st
          output += ",";
       output += trade;
 
+      batchCount++;
       dailyClosedPL += OrderProfit() + OrderSwap() + OrderCommission();
       AddUniqueString(symbolsSeen, OrderSymbol());
       AddUniqueInt(magicSeen, OrderMagicNumber());
@@ -634,7 +646,7 @@ string BuildClosedTradesTodayJson(double &dailyClosedPL, string &symbolsSeen, st
 
 #include "include/WISDO_ReporterCampaign.mqh"
 
-string BuildPayload()
+string BuildPayload(bool includeBackfill = false)
 {
    int openTradeCount = 0;
    int buyTradeCount = 0;
@@ -646,6 +658,9 @@ string BuildPayload()
 
    string openTradesJson = BuildOpenTradesJson(openTradeCount, buyTradeCount, sellTradeCount, totalLots, symbolsSeen, magicSeen);
    string closedTradesJson = BuildClosedTradesTodayJson(dailyClosedPL, symbolsSeen, magicSeen);
+   double historicalPL = 0.0;
+   string historicalSymbols = "", historicalMagic = "", historicalJson = "[]";
+   if(includeBackfill) historicalJson = BuildClosedTradesTodayJson(historicalPL, historicalSymbols, historicalMagic, true);
 
    double balance = AccountBalance();
    double equity = AccountEquity();
@@ -673,6 +688,7 @@ string BuildPayload()
    payload += "\"eaVersion\":\"" + EscapeJson(EAVersion) + "\",";
    payload += "\"magicNumberFilter\":" + IntegerToString(MagicNumberFilter) + ",";
    payload += "\"symbolFilter\":\"" + EscapeJson(SymbolFilter) + "\",";
+   payload += "\"currency\":\"" + EscapeJson(AccountCurrency()) + "\",";
    payload += "\"balance\":" + DoubleToString(balance, 2) + ",";
    payload += "\"equity\":" + DoubleToString(equity, 2) + ",";
    payload += "\"margin\":" + DoubleToString(margin, 2) + ",";
@@ -686,8 +702,10 @@ string BuildPayload()
    payload += "\"totalLots\":" + DoubleToString(totalLots, 2) + ",";
    payload += "\"symbols\":" + DelimitedStringsToJsonArray(symbolsSeen) + ",";
    payload += "\"magicNumbersSeen\":" + DelimitedIntsToJsonArray(magicSeen) + ",";
+   payload += "\"openTradesComplete\":" + BoolToJson((IncludeAllTrades || IncludeOpenTrades) && MagicNumberFilter == 0 && StringLen(SymbolFilter) == 0) + ",";
    payload += "\"openTrades\":" + openTradesJson + ",";
    payload += "\"closedTradesToday\":" + closedTradesJson + ",";
+   if(includeBackfill) payload += "\"closedTradesHistory\":" + historicalJson + ",";
    payload += "\"campaignControl\":" + BuildCampaignControlJson() + ",";
    payload += "\"cemBotKey\":\"" + EscapeJson(GetCemBotKey()) + "\",";
    payload += "\"cemBotNickname\":\"" + EscapeJson(CemBotNickname) + "\",";
@@ -805,9 +823,11 @@ void UpdateWisdoDashboard()
    color copiedPnlColor = copiedPL >= 0.0 ? DashboardGoodColor : DashboardBadColor;
 
    SetDashboardLine(0,  "CEM CULTURE / WISDO PRO MANAGER DASHBOARD  v" + REPORTER_VERSION, DashboardTitleColor);
-   SetDashboardLine(1,  "Status: " + g_lastStatus + " | Terminal: " + terminal + " | Last Sync: " + syncTime, statusColor);
+   bool freshData = g_snapshotStatus == "Accepted" && g_lastSendAt > 0 && (TimeLocal() - g_lastSendAt) <= MathMax(30, ExportEverySeconds * 3);
+   string dataStatus = freshData ? "LIVE" : (g_snapshotStatus == "Accepted" ? "STALE" : g_snapshotStatus);
+   SetDashboardLine(1, "Data: " + dataStatus + " | Terminal: " + terminal + " | Last Sync: " + syncTime, freshData ? DashboardGoodColor : DashboardWarnColor);
    SetDashboardLine(2,  "Pairing: " + MaskPairingCode() + " | Account: " + IntegerToString(AccountNumber()) + " | Server: " + Shorten(AccountServer(), 28), DashboardTextColor);
-   SetDashboardLine(3,  "Mode: " + copyMode + " | AutoTrading: " + autoTrading + " | Poll: " + pollTime, autoColor);
+   SetDashboardLine(3, "Network: " + g_lastStatus + " | Poll: " + pollTime + " | " + copyMode + " | Auto: " + autoTrading, autoColor);
    SetDashboardLine(4,  "Copy Safety: MaxLot " + DoubleToString(CopyMaxLot, 2) + " | FallbackLot " + DoubleToString(CopyFixedLotFallback, 2) + " | MaxSpread " + DoubleToString(CopyMaxSpreadPoints, 0), copyColor);
    SetDashboardLine(5,  "Open Copied Trades: " + IntegerToString(copiedCount) + " | Copied Floating P/L: " + DoubleToString(copiedPL, 2), copiedPnlColor);
    SetDashboardLine(6,  "Manual Trading: " + YesNo(EnableManualTradeExecution) + " | Manual Open Trades: " + IntegerToString(CountManualWisdoTrades()) + " | Manual MaxLot: " + DoubleToString(ManualMaxLot, 2), EnableManualTradeExecution ? DashboardGoodColor : DashboardWarnColor);
@@ -818,7 +838,9 @@ void UpdateWisdoDashboard()
    SetDashboardLine(11, "Sync URL: " + Shorten(SyncUrl, 95), DashboardTextColor);
    SetDashboardLine(12, "Poll URL: " + Shorten(ResolveCommandPollUrl(), 95), DashboardTextColor);
 
-   if(StringLen(g_lastError) > 0)
+   if(StringLen(g_snapshotError) > 0)
+      SetDashboardLine(13, "SNAPSHOT: " + Shorten(g_snapshotError, 100), DashboardWarnColor);
+   else if(StringLen(g_lastError) > 0)
       SetDashboardLine(13, "NETWORK: " + Shorten(g_lastError, 100), g_lastStatus == "Offline" ? DashboardBadColor : DashboardWarnColor);
    else
       SetDashboardLine(13, "Ready: report, copy, manual trade, and profit manager commands are separated by inputs.", DashboardGoodColor);
@@ -840,11 +862,11 @@ void UpdateStatusLabel()
       }
 
       color labelColor = clrSilver;
-      if(g_lastStatus == "Connected") labelColor = clrLimeGreen;
+      if(g_snapshotStatus == "Accepted" && g_lastSendAt > 0 && TimeLocal() - g_lastSendAt <= MathMax(30, ExportEverySeconds * 3)) labelColor = clrLimeGreen;
       else if(g_lastStatus == "Offline" || g_lastStatus == "Error") labelColor = clrTomato;
       else if(g_lastStatus == "Degraded" || g_lastStatus == "Retrying" || g_lastStatus == "Connecting" || g_lastStatus == "Sending") labelColor = clrGold;
 
-      string text = "CultureCoin Reporter: " + g_lastStatus;
+      string text = "CultureCoin Reporter data: " + g_snapshotStatus + " | Network: " + g_lastStatus;
       if(g_lastSendAt > 0) text += " | Last Send: " + TimeToString(g_lastSendAt, TIME_SECONDS);
       if(StringLen(g_lastCommand) > 0) text += " | Last Cmd: " + Shorten(g_lastCommand, 30);
       if(StringLen(g_lastError) > 0) text += " | Error: " + Shorten(g_lastError, 60);
@@ -2310,15 +2332,15 @@ bool ExecuteWisdoControlCommand(string command, string commandJson, string &mess
 // ======================= END WISDO WAKE WORD DECIPHER + CONTROL COMMANDS =======================
 
 // Forward declaration used by account-refresh commands.
-void SendSnapshot();
+bool SendSnapshot();
 
 bool ExecuteSyncAccountCommand(string commandJson, string &message, int &ticket)
 {
    ticket = -1;
-   SendSnapshot();
-   g_lastSnapshotAt = TimeCurrent();
+   bool accepted = SendSnapshot();
+   g_lastSnapshotAt = TimeLocal();
 
-   if(g_lastStatus == "Connected")
+   if(accepted)
    {
       message = "Account synchronized: " + IntegerToString(AccountNumber()) +
                 " | Balance " + DoubleToString(AccountBalance(), 2) +
@@ -2328,7 +2350,9 @@ bool ExecuteSyncAccountCommand(string commandJson, string &message, int &ticket)
    }
 
    message = "Account synchronization failed";
-   if(StringLen(g_lastError) > 0)
+   if(StringLen(g_snapshotError) > 0)
+      message += ": " + g_snapshotError;
+   else if(StringLen(g_lastError) > 0)
       message += ": " + g_lastError;
    return false;
 }
@@ -2460,21 +2484,28 @@ void PollAndExecuteCommands()
    UpdateStatusLabel();
 }
 
-void SendSnapshot()
+bool SendSnapshot()
 {
    if(!ValidateInputs())
-      return;
+   {
+      g_snapshotStatus = "Invalid inputs";
+      g_snapshotError = g_lastError;
+      UpdateStatusLabel();
+      return false;
+   }
 
    if(!NetworkAttemptAllowed())
    {
+      g_snapshotStatus = "Retrying";
       UpdateStatusLabel();
-      return;
+      return false;
    }
 
    if(g_lastNetworkSuccessAt == 0) g_lastStatus = "Connecting";
    UpdateStatusLabel();
 
-   string payload = BuildPayload();
+   bool includeBackfill = IncludeRecentHistoryBackfill && (IncludeAllTrades || IncludeClosedTradesToday) && (g_lastHistoryBackfillAt == 0 || TimeLocal() - g_lastHistoryBackfillAt >= 300);
+   string payload = BuildPayload(includeBackfill);
    char postData[];
    char result[];
    string resultHeaders = "";
@@ -2494,22 +2525,39 @@ void SendSnapshot()
    {
       int errorCode = GetLastError();
       MarkNetworkFailure("Snapshot", "WebRequest failed (" + IntegerToString(errorCode) + ")", errorCode);
+      g_snapshotStatus = "Failed";
+      g_snapshotError = g_lastError;
       UpdateStatusLabel();
-      return;
+      return false;
    }
 
-   if(httpCode >= 200 && httpCode < 300)
+   if(httpCode >= 200 && httpCode < 300 && httpCode != 202)
    {
       MarkNetworkSuccess("Snapshot");
-      g_lastSendAt = TimeCurrent();
+      g_snapshotStatus = "Accepted";
+      g_snapshotError = "";
+      g_lastSendAt = TimeLocal();
+      if(includeBackfill) g_lastHistoryBackfillAt = TimeLocal();
+      UpdateStatusLabel();
+      return true;
+   }
+   if(httpCode == 202)
+   {
+      // Coalesced is transport success, not a new persisted account snapshot.
+      MarkNetworkSuccess("Snapshot coalesced");
+      g_snapshotStatus = "Coalesced";
+      g_snapshotError = "Server deferred duplicate snapshot; awaiting next accepted sync";
    }
    else
    {
       string responseText = CharArrayToString(result);
       MarkNetworkFailure("Snapshot", "HTTP " + IntegerToString(httpCode) + " " + TruncateText(responseText, 60), httpCode);
+      g_snapshotStatus = "Failed";
+      g_snapshotError = g_lastError;
    }
 
    UpdateStatusLabel();
+   return false;
 }
 
 int OnInit()
@@ -2554,7 +2602,7 @@ void OnDeinit(const int reason)
 
 void OnTimer()
 {
-   datetime now = TimeCurrent();
+   datetime now = TimeLocal();
    if(!AcquireOrRefreshReporterLease())
    {
       g_lastStatus = "Standby";

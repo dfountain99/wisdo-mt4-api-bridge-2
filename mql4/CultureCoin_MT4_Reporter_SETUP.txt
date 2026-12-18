@@ -1,86 +1,26 @@
-
-IMPORTANT — ONE REPORTER PER MT4 ACCOUNT
-----------------------------------------
-Attach CultureCoin_MT4_Reporter to only one chart in each MT4 terminal/account.
-The default snapshot interval is 10 seconds. Command polling remains 1 second so trade
-open/close commands stay responsive. Multiple Reporter copies on the same account can
-create near-simultaneous sync requests; v5.6.2 coalesces them, but removing duplicates
-is still the correct setup.
-
-Culture Coin MT4 Reporter v1.59 — Sync Account + Close Authority Setup
-
-ACTIVE FILES
-- CultureCoin_MT4_Reporter.mq4  (v1.59 source — compile this in MetaEditor)
-- CultureCoin_MT4_Reporter_Package.zip
-
-IMPORTANT
-The older compiled EX4 from the previous package does NOT contain the lead-close repair.
-Every follower terminal must compile and install the v1.59 MQ4 source before testing.
+CultureCoin MT4 Reporter v1.65 - account data recovery
 
 INSTALL / UPGRADE
-1. In MT4 choose File -> Open Data Folder.
-2. Open MQL4 -> Experts.
-3. Remove or rename the older CultureCoin_MT4_Reporter.ex4.
-4. Copy CultureCoin_MT4_Reporter.mq4 into MQL4 -> Experts.
-5. Open the file in MetaEditor and press Compile.
-6. Confirm MetaEditor reports 0 errors, then return to MT4 and refresh Navigator.
-7. Remove the old Reporter from the chart and attach the newly compiled Reporter.
-8. Paste the WISDO PairingCode and SyncUrl.
-9. On follower/receiver terminals set EnableCopyTrading=true.
-10. Turn MT4 AutoTrading ON.
-11. In Tools -> Options -> Expert Advisors, allow WebRequest for the WISDO base URL only, for example:
-    https://wisdo-mt4-api-bridge.onrender.com
-12. Confirm the Reporter dashboard displays v1.59 and FOLLOWER COPY ON.
+1. Extract this package into a temporary folder.
+2. In MT4 choose File -> Open Data Folder -> MQL4 -> Experts.
+3. Copy CultureCoin_MT4_Reporter.mq4 and the accompanying include folder into Experts (merge folders; retain existing files).
+4. Open the MQ4 in MetaEditor, compile and require zero errors. This is a source package, not a compiled EX4.
+5. Remove the previous Reporter chart instance and attach the compiled v1.65 to ONE chart per account.
+6. Keep existing pairing code, API key (if used), broker settings and authorized execution settings. For reporting-only use, leave copy trading disabled and disable manual/profit execution unless expressly authorized.
+7. SyncUrl: https://wisdo-mt4-api-bridge.onrender.com/mt4-sync
+8. Allow the base URL https://wisdo-mt4-api-bridge.onrender.com in Tools -> Options -> Expert Advisors -> WebRequest.
+9. For unfiltered account reports: IncludeAllTrades=true, IncludeOpenTrades=true, IncludeClosedTradesToday=true, MagicNumberFilter=0, SymbolFilter blank, ExportEverySeconds=10.
+10. In MT4 Account History, right-click and choose All History; MT4 only exports history loaded into the terminal.
 
-REQUIRED REPORTER URLS
-- Sync: <base-url>/mt4-sync
-- Command poll: <base-url>/mt4-command-poll
-- Command complete: <base-url>/mt4-command-complete
+DATA HEALTH
+Data LIVE means a recent snapshot was accepted; command polling is reported independently. A coalesced HTTP 202 does not advance Last Sync. A failed snapshot remains visible even when command polling succeeds. On the website select the matching account and refresh.
 
-CLOSE-AUTHORITY CERTIFICATION
-1. Open one trade on the Culture Lead.
-2. Confirm the follower opens one mirrored position.
-3. Confirm WISDO records the follower MT4 ticket returned by OrderSend.
-4. Close the lead trade.
-5. Confirm a COPY_CLOSE_TRADE command is delivered to the same follower account.
-6. Confirm the follower closes the exact stored follower ticket.
-7. Repeat with the Culture Lane paused and with the allowed-symbol list changed.
-   Existing mirrored positions must still close; pause and entry filters block opens only.
-8. Check WISDO alerts/command history. A missing ticket must show FAILED, never a false completed result.
+HISTORY
+The v1.65 Reporter can send up to 200 loaded, prior-day closed market orders from the last 30 broker-calendar days every 5 minutes (IncludeRecentHistoryBackfill=true). The server retains deduplicated closed tickets subject to its ledger limits. No historical equity samples or missing trades are invented. The current-day P/L is unchanged by backfill. Older terminal history beyond the bounded batch is not imported by this package. No history import sends trade execution commands.
 
-SYMBOL NOTES
-Use SymbolAliasMap for broker-specific names, for example:
-NASUSD=NAS100;US30=US30.cash;XAUUSD=XAUUSDm
+Test on a demo terminal before replacing a live Reporter. 
 
-SAFETY
-Keep WISDO_SYMBOL_AUTOMATCH_EXECUTION_ENABLED=false until two demo accounts pass open, close, reconnect, duplicate-webhook, and stale-heartbeat tests.
-
-SYNC_ACCOUNT CERTIFICATION
-1. From WISDO Accounts click Sync / Refresh.
-2. Confirm MT4 logs: SYNC_ACCOUNT -> Account synchronized.
-3. Confirm Dashboard balance, equity, positions, terminal and Expert status update immediately.
-4. Confirm the command history is completed rather than unsupported.
-
-
-V1.59 RESILIENT CONNECTION + ATOMIC CLOSE UPGRADE
-
-Reporter v1.59 no longer changes from Connected to Error after one temporary network failure.
-It preserves the last healthy heartbeat, backs off repeated WebRequest failures, and displays Connected, Degraded, Retrying, or Offline.
-
-Recommended resilient inputs:
-- NetworkFailureGraceCount = 3
-- NetworkBackoffBaseSeconds = 2
-- NetworkBackoffMaxSeconds = 60
-- NetworkOfflineAfterSeconds = 120
-
-- Close All, Profit Secure, and Close Losing use one atomic basket sweep command per account.
-- The Reporter snapshots all matching tickets first and closes the basket immediately without waiting for separate website commands.
-- Culture Lane close-all fans one sweep command to every account in parallel.
-
-
-V1.59 SINGLE-INSTANCE POLLING + SERVER PACING
-----------------------------------------------
-- Only one Reporter chart per MT4 account owns the command-poll lease. Other attached copies show Standby.
-- Default command polling is every 2 seconds with one command request per timer tick.
-- WISDO can return pollAfterMs so the Reporter automatically follows server pacing.
-- Replace every older Reporter instance; old v1.58 copies can still create three requests per second per chart.
+COPY / CONTROL CERTIFICATION (only on authorized demo accounts)
+- Keep EnableCopyTrading=true only on an intended follower. Preserve the intended account roles, symbol alias map, risk and per-command authorization.
+- Verify the account refresh command succeeds only for a freshly accepted data snapshot. Verify exact follower-ticket binding and close receipt on two demo accounts before enabling on live accounts.
+- Commands and history are independent; a history backfill must never create new orders or copier close commands.

@@ -238,12 +238,14 @@ async function synchronizeReporterAccounts({userId,mt4SyncService,loadEcosystemS
   }
   let reporterAccounts=[];
   let reporterSourceAvailable=true;
-  try{ reporterAccounts=repository.getAccessibleMt4Accounts?await repository.getAccessibleMt4Accounts(userId):await repository.getMt4Accounts?.(userId)||[]; }catch{ reporterAccounts=[]; reporterSourceAvailable=false; }
+  try{ reporterAccounts=repository.getMt4Accounts?await repository.getMt4Accounts(userId):await repository.getAccessibleMt4Accounts?.(userId)||[]; }catch{ reporterAccounts=[]; reporterSourceAvailable=false; }
   let imported=0;
   let changed=false;
   const accounts=await mutate(loadEcosystemState,saveEcosystemState,state=>{
     const uid=String(userId);
     for(const reporter of reporterAccounts){
+      // Shared access must not reassign the canonical account row to its viewer.
+      if(reporter.shared || String(reporter.ownerUserId||reporter.discordUserId||uid)!==uid) continue;
       const accountNumber=String(reporter.accountNumber||reporter.account_number||'').trim();
       const server=String(reporter.server||reporter.brokerServer||'').trim();
       if(!accountNumber) continue;
@@ -252,7 +254,8 @@ async function synchronizeReporterAccounts({userId,mt4SyncService,loadEcosystemS
       if(state.deletedTradingAccounts[canonicalId]||state.deletedTradingAccounts[stableKey]) continue;
       const existingEntry=Object.entries(state.tradingAccounts).find(([key,row])=>String(row.user_id)===uid&&String(row.account_number||'')===accountNumber&&normalizeServer(row.server)===normalizeServer(server));
       const oldId=existingEntry?.[0];
-      const previous=state.tradingAccounts[canonicalId]||existingEntry?.[1]||{};
+      const canonical=state.tradingAccounts[canonicalId];
+      const previous=(canonical&&String(canonical.user_id)===uid?canonical:null)||existingEntry?.[1]||{};
       const settings=accountControlSettings(state,uid,canonicalId,accountNumber,server)||{};
       if(oldId&&oldId!==canonicalId){
         for(const rule of Object.values(state.copierRules)){ if(rule.master_id===oldId)rule.master_id=canonicalId; if(rule.slave_id===oldId)rule.slave_id=canonicalId; }
@@ -268,7 +271,7 @@ async function synchronizeReporterAccounts({userId,mt4SyncService,loadEcosystemS
       const sharingMode=normalizeSharingMode(settings.sharing_mode||previous.sharing_mode,previous.community_visible?'community':'private');
       const snapshot=reporter.latestSnapshot?.snapshot||{};
       const reporterConnectionState=String(snapshot.reporterConnectionState||previous.reporter_connection_state||(fresh?'Connected':'Offline'));
-      const candidate={...previous,id:canonicalId,user_id:uid,platform:String(reporter.platform||previous.platform||'mt4').toLowerCase(),broker:String(previous.broker||reporter.broker||server.split('-')[0]||'').trim(),account_number:accountNumber,server,nickname:String(previous.nickname||reporter.nickname||reporter.accountNickname||'').trim(),desk_role:deskRole,sharing_mode:sharingMode,role:legacyRoleForDeskRole(deskRole),community_visible:sharingMode==='community',community_name:String(settings.community_name||previous.community_name||previous.nickname||reporter.nickname||'').trim(),status:reporter.pendingReporter?'awaiting_reporter':fresh?'connected':'stale',balance:num(reporter.balance??snapshot.balance??previous.balance),equity:num(reporter.equity??snapshot.equity??previous.equity),floating_pl:num(reporter.floatingPL??snapshot.floatingPL??previous.floating_pl),open_trades:num(reporter.openTrades??snapshot.openTradeCount??previous.open_trades),currency:String(reporter.currency||snapshot.currency||previous.currency||'USD'),reporter_connected:Boolean(!reporter.pendingReporter&&fresh),reporter_connection_state:reporterConnectionState,reporter_network_failures:num(snapshot.reporterNetworkFailures,previous.reporter_network_failures||0),reporter_last_network_success_at:String(snapshot.reporterLastNetworkSuccessAt||previous.reporter_last_network_success_at||lastSync||''),terminal_connected:reporter.terminalConnected!==false,expert_enabled:reporter.expertEnabled!==false,last_sync_at:lastSync,reporter_account_id:canonicalId,reporter_owner_user_id:String(reporter.ownerUserId||reporter.discordUserId||uid),is_primary:Boolean(reporter.isPrimary),source:'mt4_reporter',created_at:previous.created_at||reporter.connectedAt||nowIso()};
+      const candidate={...previous,id:canonicalId,user_id:uid,platform:String(reporter.platform||previous.platform||'mt4').toLowerCase(),broker:String(previous.broker||reporter.broker||server.split('-')[0]||'').trim(),account_number:accountNumber,server,nickname:String(previous.nickname||reporter.nickname||reporter.accountNickname||'').trim(),desk_role:deskRole,sharing_mode:sharingMode,role:legacyRoleForDeskRole(deskRole),community_visible:sharingMode==='community',community_name:String(settings.community_name||previous.community_name||previous.nickname||reporter.nickname||'').trim(),status:reporter.pendingReporter?'awaiting_reporter':fresh?'connected':'stale',balance:num(reporter.balance??snapshot.balance??previous.balance),equity:num(reporter.equity??snapshot.equity??previous.equity),floating_pl:num(reporter.floatingPL??snapshot.floatingPL??previous.floating_pl),open_trades:num(reporter.openTrades??snapshot.openTradeCount??previous.open_trades),currency:String(reporter.currency||snapshot.currency||previous.currency||'USD'),reporter_connected:Boolean(!reporter.pendingReporter&&fresh),reporter_connection_state:reporterConnectionState,reporter_network_failures:num(snapshot.reporterNetworkFailures,previous.reporter_network_failures||0),reporter_last_network_success_at:String(snapshot.reporterLastNetworkSuccessAt||previous.reporter_last_network_success_at||lastSync||''),terminal_connected:reporter.terminalConnected!==false,expert_enabled:reporter.expertEnabled!==false,last_sync_at:lastSync,reporter_snapshot_at:reporter.latestSnapshot?.receivedAt||previous.reporter_snapshot_at||null,reporter_account_id:canonicalId,reporter_owner_user_id:String(reporter.ownerUserId||reporter.discordUserId||uid),is_primary:Boolean(reporter.isPrimary),source:'mt4_reporter',created_at:previous.created_at||reporter.connectedAt||nowIso()};
       const rowChanged=!previous.id||accountSyncSignature(previous)!==accountSyncSignature(candidate);
       candidate.updated_at=rowChanged?nowIso():(previous.updated_at||nowIso());
       if(!state.tradingAccounts[canonicalId]) imported++;
@@ -413,6 +416,7 @@ function upsertSnapshotTrade(state, { userId, accountId, trade, closed = false, 
   if (!ticket || !accountId) return { trade: null, created: false, changedToClosed: false };
   const deterministicId = stableLiveTradeId(accountId, ticket);
   const existing = state.trades?.[deterministicId] || tradeLookup?.get(ticket) || null;
+  if (existing?.user_id && String(existing.user_id) !== String(userId)) return { trade: null, created: false, changedToClosed: false };
   const tradeId = existing?.id || deterministicId;
   const previousStatus = existing?.status || null;
   const row = {
@@ -479,16 +483,16 @@ const REPORTER_PRODUCT_CORE_SECTIONS = [
   'accountHealthState',
   'relayDiagnostics',
 ];
+const REPORTER_PRODUCT_LEDGER_SECTIONS = [...REPORTER_PRODUCT_CORE_SECTIONS, 'trades'];
 const REPORTER_PRODUCT_FULL_SECTIONS = [
-  ...REPORTER_PRODUCT_CORE_SECTIONS,
-  'trades',
+  ...REPORTER_PRODUCT_LEDGER_SECTIONS,
   'alerts',
   'liveTradeEventKeys',
   'leaderCloseDetectionByTicket',
 ];
 const REPORTER_PRODUCT_SECTIONS = REPORTER_PRODUCT_FULL_SECTIONS;
 
-export async function ingestReporterSnapshotToProductState({ connectionRecord, latestSnapshotRecord, signalSummary = {}, lowMemoryRelayMode = false, loadEcosystemState, saveEcosystemState }) {
+export async function ingestReporterSnapshotToProductState({ connectionRecord, latestSnapshotRecord, signalSummary = {}, lowMemoryRelayMode = false, recoveryOnly = false, loadEcosystemState, saveEcosystemState }) {
   if (!connectionRecord?.accountId || !latestSnapshotRecord?.snapshot) return { openUpserts: 0, closedUpserts: 0, alerts: 0 };
   const result = await mutate(loadEcosystemState, saveEcosystemState, (state) => {
     const snapshot = latestSnapshotRecord.snapshot || {};
@@ -496,12 +500,24 @@ export async function ingestReporterSnapshotToProductState({ connectionRecord, l
     const accountId = String(connectionRecord.accountId);
     const receivedAt = latestSnapshotRecord.receivedAt || nowIso();
     const account = state.tradingAccounts[accountId] || {};
+    const stamp = Date.parse(receivedAt);
+    const previousLedgerStamp = Date.parse(state.accountHealthState?.[accountId]?.ledgerSnapshotAt || '');
+    // Never let a delayed recovery overwrite a newer snapshot or another member's ledger.
+    if (!userId || !Number.isFinite(stamp) || state.deletedTradingAccounts?.[accountId] ||
+        state.deletedTradingAccounts?.[stableAccountControlKey(userId, connectionRecord.accountNumber || account.account_number, connectionRecord.brokerServer || account.server)] ||
+        (latestSnapshotRecord.discordUserId && String(latestSnapshotRecord.discordUserId) !== userId) ||
+        (latestSnapshotRecord.accountId && String(latestSnapshotRecord.accountId) !== accountId) ||
+        (account.user_id && String(account.user_id) !== userId) ||
+        (Number.isFinite(previousLedgerStamp) && (stamp < previousLedgerStamp || (recoveryOnly && stamp === previousLedgerStamp)))) {
+      return mutationResult({ openUpserts: 0, closedUpserts: 0, alerts: 0, accountId, userId, skipped: true, newlyClosedLeaderTrades: [] }, { save: false });
+    }
     state.tradingAccounts[accountId] = {
       ...account,
       id: accountId,
       user_id: userId,
       platform: account.platform || 'mt4',
       broker: account.broker || String(connectionRecord.brokerServer || '').split('-')[0] || 'MT4',
+      currency: String(snapshot.currency || account.currency || 'USD'),
       account_number: String(connectionRecord.accountNumber || account.account_number || ''),
       server: String(connectionRecord.brokerServer || account.server || ''),
       nickname: account.nickname || connectionRecord.nickname || connectionRecord.accountNickname || `${connectionRecord.accountNumber || ''} ${connectionRecord.brokerServer || ''}`.trim(),
@@ -518,6 +534,8 @@ export async function ingestReporterSnapshotToProductState({ connectionRecord, l
       terminal_connected: snapshot.terminalConnected !== false,
       expert_enabled: snapshot.expertEnabled !== false,
       last_sync_at: receivedAt,
+      reporter_snapshot_at: receivedAt,
+      reporter_ledger_at: receivedAt,
       updated_at: receivedAt,
       created_at: account.created_at || receivedAt,
       source: 'mt4_reporter',
@@ -551,30 +569,7 @@ export async function ingestReporterSnapshotToProductState({ connectionRecord, l
     let alerts = 0;
     const newlyClosedLeaderTrades = [];
 
-    if (lowMemoryRelayMode) {
-      const health = {
-        terminalConnected: snapshot.terminalConnected !== false,
-        expertEnabled: snapshot.expertEnabled !== false,
-        reporterVersion: snapshot.reporterVersion || snapshot.eaVersion || '',
-      };
-      state.accountHealthState[accountId] = { ...health, updatedAt: receivedAt };
-      if (num(signalSummary.opened) > 0 || num(signalSummary.closed) > 0 || signalSummary.skipped) {
-        state.relayDiagnostics.unshift({
-          id: id('relaydiag'), userId, accountId, opened: num(signalSummary.opened), closed: num(signalSummary.closed),
-          skipped: Boolean(signalSummary.skipped), reason: signalSummary.reason || null, mode: 'low_memory_relay', createdAt: receivedAt,
-        });
-        state.relayDiagnostics = state.relayDiagnostics.slice(0, Math.max(50, Number(process.env.WISDO_RELAY_DIAGNOSTIC_LIMIT || 250)));
-      }
-      return {
-        openUpserts: 0,
-        closedUpserts: 0,
-        alerts: 0,
-        accountId,
-        userId,
-        newlyClosedLeaderTrades,
-        lightweight: true,
-      };
-    }
+    // Low-memory mode suppresses optional alerts and automation, not account/trade recording.
     const tradeLookup = buildAccountTradeLookup(state, accountId);
     const previousLeaderOpenTrades = [...tradeLookup.values()].filter((trade) =>
       String(trade.account_id || '') === accountId &&
@@ -588,7 +583,7 @@ export async function ingestReporterSnapshotToProductState({ connectionRecord, l
       const result = upsertSnapshotTrade(state, { userId, accountId, trade, closed: false, receivedAt, tradeLookup });
       if (!result.trade) continue;
       openUpserts += 1;
-      if (result.created) {
+      if (!lowMemoryRelayMode && result.created) {
         const eventKey = `trade-open:${accountId}:${result.trade.external_ticket}:${result.trade.opened_at}`;
         if (appendMemberAlert(state, userId, {
           type: result.trade.copier_rule_id ? 'trade_copied' : 'trade_opened',
@@ -602,7 +597,7 @@ export async function ingestReporterSnapshotToProductState({ connectionRecord, l
       const result = upsertSnapshotTrade(state, { userId, accountId, trade, closed: true, receivedAt, tradeLookup });
       if (!result.trade) continue;
       closedUpserts += 1;
-      if (result.changedToClosed) {
+      if (!lowMemoryRelayMode && result.changedToClosed) {
         if (!result.trade.copier_rule_id) {
           newlyClosedLeaderTrades.push({
             tradeId: result.trade.id,
@@ -623,13 +618,28 @@ export async function ingestReporterSnapshotToProductState({ connectionRecord, l
       }
     }
 
+    // Historical backfill is evidence only: never emit copier close commands or alerts.
+    for (const trade of (Array.isArray(snapshot.closedTradesHistory) ? snapshot.closedTradesHistory : []).slice(0, 200)) {
+      const ticket = String(trade?.ticket ?? '').trim();
+      if (!ticket || !Number.isFinite(Date.parse(trade.closeTime || '')) ||
+          snapshotOpenTickets.has(ticket) || snapshotClosedTickets.has(ticket)) continue;
+      const existing = tradeLookup.get(ticket);
+      if (existing?.status === 'closed') continue;
+      // Backfill cannot change the state of a previously known live/copied position.
+      if (existing && existing.status !== 'closed_pending_history') continue;
+      const result = upsertSnapshotTrade(state, { userId, accountId, trade, closed: true, receivedAt, tradeLookup });
+      if (result.trade) closedUpserts += 1;
+    }
+
     // Reporter snapshots are complete account snapshots. If an open leader ticket disappears
     // and is not already present in today's closed history, treat that disappearance as close
     // authority immediately. The deterministic command ID prevents duplication when MT4 history
     // reports the same close on the next heartbeat.
     const reportedOpenCount = Number(snapshot.openTradeCount);
-    const completeOpenSnapshot = Array.isArray(snapshot.openTrades) && (!Number.isFinite(reportedOpenCount) || reportedOpenCount === snapshotOpenTickets.size);
-    if (completeOpenSnapshot) {
+    const completeOpenSnapshot = snapshot.openTradesComplete !== false &&
+      !String(snapshot.symbolFilter || '').trim() && !Number(snapshot.magicNumberFilter || 0) &&
+      Array.isArray(snapshot.openTrades) && Number.isFinite(reportedOpenCount) && reportedOpenCount === snapshotOpenTickets.size;
+    if (completeOpenSnapshot && !lowMemoryRelayMode) {
       for (const trade of previousLeaderOpenTrades) {
         const sourceTicket = String(trade.external_ticket || '').trim();
         if (!sourceTicket || snapshotOpenTickets.has(sourceTicket) || snapshotClosedTickets.has(sourceTicket)) continue;
@@ -658,15 +668,15 @@ export async function ingestReporterSnapshotToProductState({ connectionRecord, l
       reporterVersion: snapshot.reporterVersion || snapshot.eaVersion || '',
     };
     const previousHealth = state.accountHealthState[accountId] || null;
-    state.accountHealthState[accountId] = { ...health, updatedAt: receivedAt };
-    if (!previousHealth) {
+    state.accountHealthState[accountId] = { ...health, updatedAt: receivedAt, ledgerSnapshotAt: receivedAt };
+    if (!lowMemoryRelayMode && !previousHealth) {
       if (appendMemberAlert(state, userId, {
         type: 'system',
         title: 'Reporter data pipeline online',
         body: `${state.tradingAccounts[accountId].nickname || accountId} is feeding Trades, Insight Engine, Alerts, and Copier diagnostics.`,
         metadata: { accountId, health },
       }, `reporter-online:${accountId}`)) alerts += 1;
-    } else if (previousHealth.terminalConnected !== health.terminalConnected || previousHealth.expertEnabled !== health.expertEnabled) {
+    } else if (!lowMemoryRelayMode && previousHealth && (previousHealth.terminalConnected !== health.terminalConnected || previousHealth.expertEnabled !== health.expertEnabled)) {
       const healthy = health.terminalConnected && health.expertEnabled;
       if (appendMemberAlert(state, userId, {
         type: healthy ? 'system' : 'drawdown',
@@ -676,36 +686,53 @@ export async function ingestReporterSnapshotToProductState({ connectionRecord, l
       }, `health-change:${accountId}:${health.terminalConnected}:${health.expertEnabled}:${receivedAt}`)) alerts += 1;
     }
 
-    if (num(signalSummary.opened) > 0 || num(signalSummary.closed) > 0 || signalSummary.skipped) {
+    if ((!recoveryOnly && !lowMemoryRelayMode && signalSummary.skipped) || num(signalSummary.opened) > 0 || num(signalSummary.closed) > 0) {
       state.relayDiagnostics.unshift({
         id: id('relaydiag'), userId, accountId, opened: num(signalSummary.opened), closed: num(signalSummary.closed), skipped: Boolean(signalSummary.skipped), reason: signalSummary.reason || null, createdAt: receivedAt,
       });
       state.relayDiagnostics = state.relayDiagnostics.slice(0, Math.max(100, Number(process.env.WISDO_RELAY_DIAGNOSTIC_LIMIT || 500)));
     }
     pruneAccountTradeLedger(state, accountId);
-    return { openUpserts, closedUpserts, alerts, accountId, userId, newlyClosedLeaderTrades };
-  }, { sections: lowMemoryRelayMode ? REPORTER_PRODUCT_CORE_SECTIONS : REPORTER_PRODUCT_FULL_SECTIONS });
-  recordNexusSample(connectionRecord,latestSnapshotRecord);
+    return { openUpserts, closedUpserts, alerts, accountId, userId, newlyClosedLeaderTrades, lightweight: lowMemoryRelayMode };
+  }, { sections: lowMemoryRelayMode ? REPORTER_PRODUCT_LEDGER_SECTIONS : REPORTER_PRODUCT_FULL_SECTIONS });
+  if (!result?.skipped) recordNexusSample(connectionRecord,latestSnapshotRecord);
   return result;
 }
 
-async function synchronizeLiveTradeLedger({ userId, mt4SyncService, loadEcosystemState, saveEcosystemState }) {
+export async function synchronizeLiveTradeLedger({ userId, accountId = '', mt4SyncService, loadEcosystemState, saveEcosystemState }) {
   const repository = mt4SyncService?.repository;
-  if (!repository?.getAccessibleMt4Accounts) return { accounts: 0, snapshots: 0 };
+  if (!repository || !userId) return { accounts: 0, snapshots: 0 };
+  const uid = String(userId), selected = String(accountId || '');
   let accounts = [];
-  try { accounts = await repository.getAccessibleMt4Accounts(userId); } catch { return { accounts: 0, snapshots: 0 }; }
+  if (selected && repository.getLatestMt4SnapshotForAccount) {
+    // Authorize against the product account, then fetch just its owner-scoped MT4 row.
+    const state = await loadEcosystemState();
+    const account = state.tradingAccounts?.[selected];
+    if (!account || String(account.user_id) !== uid) return { accounts: 0, snapshots: 0 };
+    const latestSnapshot = await repository.getLatestMt4SnapshotForAccount(uid, selected);
+    accounts = latestSnapshot ? [{ accountId: selected, ownerUserId: uid, accountNumber: account.account_number, server: account.server, nickname: account.nickname, latestSnapshot }] : [];
+  } else {
+    // Prefer the row-level owned-account query; the legacy accessible-account export can
+    // reconstruct every member's MT4 state and is too expensive for frequent dashboard refreshes.
+    accounts = repository.getMt4Accounts ? await repository.getMt4Accounts(uid) :
+      await repository.getAccessibleMt4Accounts?.(uid) || [];
+  }
   let snapshots = 0;
-  for (const account of accounts.filter((row) => String(row.ownerUserId || row.discordUserId || userId) === String(userId))) {
+  for (const account of accounts) {
+    if (String(account.ownerUserId || account.discordUserId || uid) !== uid || account.shared ||
+        (selected && String(account.accountId) !== selected)) continue;
     const latestSnapshotRecord = account.latestSnapshot;
     if (!latestSnapshotRecord?.snapshot) continue;
-    await ingestReporterSnapshotToProductState({
-      connectionRecord: { ...account, discordUserId: String(account.ownerUserId || account.discordUserId || userId), accountId: account.accountId, accountNumber: account.accountNumber, brokerServer: account.server || account.brokerServer },
+    const result = await ingestReporterSnapshotToProductState({
+      connectionRecord: { ...account, discordUserId: uid, accountId: account.accountId, accountNumber: account.accountNumber, brokerServer: account.server || account.brokerServer },
       latestSnapshotRecord,
       signalSummary: {},
+      lowMemoryRelayMode: true,
+      recoveryOnly: true,
       loadEcosystemState,
       saveEcosystemState,
     });
-    snapshots += 1;
+    if (!result.skipped) snapshots += 1;
   }
   return { accounts: accounts.length, snapshots };
 }
@@ -714,13 +741,14 @@ const liveLedgerSyncFlightByUser = new Map();
 function scheduleLiveTradeLedgerSync(options) {
   const uid = String(options?.userId || '');
   if (!uid) return Promise.resolve({ accounts: 0, snapshots: 0, skipped: true });
-  const existing = liveLedgerSyncFlightByUser.get(uid);
+  const key = JSON.stringify([uid, String(options.accountId || '')]);
+  const existing = liveLedgerSyncFlightByUser.get(key);
   if (existing) return existing;
   const flight = synchronizeLiveTradeLedger(options)
     .catch((error) => ({ accounts: 0, snapshots: 0, error: error.message }))
-    .finally(() => liveLedgerSyncFlightByUser.delete(uid));
+    .finally(() => { if (liveLedgerSyncFlightByUser.get(key) === flight) liveLedgerSyncFlightByUser.delete(key); });
   boundFlightMap(liveLedgerSyncFlightByUser,process.env.WISDO_LEDGER_SYNC_FLIGHT_MAX||250);
-  liveLedgerSyncFlightByUser.set(uid, flight);
+  liveLedgerSyncFlightByUser.set(key, flight);
   return flight;
 }
 async function liveLedgerSyncWithinBudget(options, timeoutMs = 350) {
@@ -1274,9 +1302,16 @@ function analyzeTrades(trades=[]){ const closed=trades.filter(t=>t.status==='clo
 export function registerMajorUpgradeRoutes(app,{config,loadEcosystemState,saveEcosystemState,mt4SyncService,mt4CommandService,copyTradingService,notificationDeliveryService,logger}){
   registerCalendarNexusRoutes(app,{
     config,requireUser,loadEcosystemState,logger,
-    synchronizeLedger:userId=>liveLedgerSyncWithinBudget({userId,mt4SyncService,loadEcosystemState,saveEcosystemState})
+    synchronizeLedger:(userId,accountId)=>liveLedgerSyncWithinBudget({userId,accountId,mt4SyncService,loadEcosystemState,saveEcosystemState},1200)
   });
-  registerNexusV3Routes(app,{requireUser,loadEcosystemState,mt4CommandService,config,logger});
+  registerNexusV3Routes(app,{
+    requireUser,loadEcosystemState,mt4CommandService,config,logger,
+    synchronizeLedger:(userId,accountId)=>liveLedgerSyncWithinBudget({userId,accountId,mt4SyncService,loadEcosystemState,saveEcosystemState},1200),
+    readReporterHistory:async(userId,accountId)=>{
+      const result=await settleWithin(Promise.resolve().then(()=>mt4SyncService?.repository?.getMt4SnapshotHistory?.(userId,500,accountId)||[]),900);
+      return result.status==='fulfilled'?result.value:[];
+    }
+  });
   const queueBulkClose=async(req,res,forcedMode='')=>{
     const accountId=String(req.body?.account_id||'');
     const mode=String(forcedMode||req.body?.mode||'all').toLowerCase();
@@ -1781,7 +1816,7 @@ export function registerMajorUpgradeRoutes(app,{config,loadEcosystemState,saveEc
   });
   app.delete('/api/v2/calendar/items/:id',requireUser,async(req,res)=>{const removed=await mutate(loadEcosystemState,saveEcosystemState,state=>{const row=state.calendarItemsById?.[req.params.id];if(!row||String(row.ownerUserId)!==String(req.wisdoUser.id))return false;delete state.calendarItemsById[req.params.id];return true;});if(!removed)return res.status(404).json({ok:false,error:'Calendar item not found.'});res.json({ok:true,deleted:true});});
 
-  app.get('/api/v2/trades',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());let trades=Object.values(state.trades).filter(t=>String(t.user_id)===String(req.wisdoUser.id));if(req.query.account_id)trades=trades.filter(t=>String(t.account_id)===String(req.query.account_id));if(req.query.status)trades=trades.filter(t=>t.status===req.query.status);trades.sort((a,b)=>new Date(b.opened_at||b.updated_at||0)-new Date(a.opened_at||a.updated_at||0));res.json({ok:true,trades:trades.slice(0,clamp(req.query.limit||500,1,2000)),sync,dataSource:trades.length?'mt4_reporter_ledger':'waiting_for_reporter_trade_data'})});
+  app.get('/api/v2/trades',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());let trades=Object.values(state.trades).filter(t=>String(t.user_id)===String(req.wisdoUser.id));if(req.query.account_id)trades=trades.filter(t=>String(t.account_id)===String(req.query.account_id));if(req.query.status)trades=trades.filter(t=>t.status===req.query.status);trades.sort((a,b)=>new Date(b.opened_at||b.updated_at||0)-new Date(a.opened_at||a.updated_at||0));res.json({ok:true,trades:trades.slice(0,clamp(req.query.limit||500,1,2000)),sync,dataSource:trades.length?'mt4_reporter_ledger':'waiting_for_reporter_trade_data'})});
   app.post('/api/v2/trades',requireUser,async(req,res)=>{const state=ensureMajorState(await loadEcosystemState());if(!ownAccount(state,req.wisdoUser.id,req.body.account_id))return res.status(400).json({ok:false,error:'Account not found.'});const side=req.body.side==='sell'?'sell':'buy';const symbol=normalizeSymbol(req.body.symbol);if(!symbol)return res.status(400).json({ok:false,error:'Symbol is required.'});const trade=await mutate(loadEcosystemState,saveEcosystemState,state=>{const t={id:id('trade'),user_id:String(req.wisdoUser.id),account_id:req.body.account_id,copier_rule_id:null,source_trade_id:null,external_ticket:null,symbol,side,lot_size:num(req.body.lot_size,.01),open_price:num(req.body.open_price,null),close_price:null,stop_loss:num(req.body.stop_loss||req.body.sl,null),take_profit:num(req.body.take_profit||req.body.tp,null),commission:0,swap:0,pnl:null,status:'open',opened_at:nowIso(),closed_at:null,copy_latency_ms:null};state.trades[t.id]=t;return t});try{const command=await mt4CommandService.queueCommandForAccount(req.wisdoUser.id,trade.account_id,'MARKET_ORDER',{accountId:trade.account_id,symbol:trade.symbol,side:trade.side,lots:trade.lot_size,stopLoss:trade.stop_loss,takeProfit:trade.take_profit,confirmation:req.body.confirmation});res.status(201).json({ok:true,trade,command})}catch(e){await mutate(loadEcosystemState,saveEcosystemState,state=>{state.trades[trade.id].status='error';return true});res.status(400).json({ok:false,error:e.message,validation:e.validation,trade})}});
   app.post('/api/v2/trades/:id/close',requireUser,async(req,res)=>{const state=ensureMajorState(await loadEcosystemState());const trade=state.trades[req.params.id];if(!trade||String(trade.user_id)!==String(req.wisdoUser.id))return res.status(404).json({ok:false,error:'Trade not found.'});try{const command=await mt4CommandService.queueCommandForAccount(req.wisdoUser.id,trade.account_id,'CLOSE_BY_TICKET',{accountId:trade.account_id,ticket:trade.external_ticket||trade.id,confirmation:req.body.confirmation,immediate:true,priority:5000,ttlMinutes:2});res.json({ok:true,queued:true,immediate:true,command})}catch(e){res.status(400).json({ok:false,error:e.message,validation:e.validation})}});
   app.post('/api/v2/trades/close-bulk',requireUser,(req,res)=>queueBulkClose(req,res));
@@ -1790,7 +1825,7 @@ export function registerMajorUpgradeRoutes(app,{config,loadEcosystemState,saveEc
   app.post('/api/v2/trades/close-losing',requireUser,(req,res)=>queueBulkClose(req,res,'losing'));
   app.get('/api/v2/trades/compound-trackers',requireUser,async(req,res)=>{const state=ensureMajorState(await loadEcosystemState());res.json({ok:true,trackers:listCloseTrackers(state,req.wisdoUser.id,req.query.account_id||'',req.query.limit||20)})});
   app.get('/api/v2/trades/compound-report',requireUser,async(req,res)=>{
-    const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,mt4SyncService,loadEcosystemState,saveEcosystemState});
+    const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});
     const state=ensureMajorState(await loadEcosystemState());
     const laneId=String(req.query.lane_id||'');
     if(laneId){const lane=state.cultureLanesById?.[laneId];if(!lane||!laneAccessibleTo(lane,req.wisdoUser.id))return res.status(404).json({ok:false,error:'Culture Lane not found.'});}
@@ -1807,14 +1842,14 @@ export function registerMajorUpgradeRoutes(app,{config,loadEcosystemState,saveEc
     if(!goals)return res.status(404).json({ok:false,error:'Tracker scope not found.'});
     res.json({ok:true,goals});
   });
-  app.get('/api/v2/trades/stats',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());res.json({ok:true,sync,...analyzerFromState(state,req.wisdoUser.id,{accountId:req.query.account_id||'',period:req.query.period||'month'})})});
+  app.get('/api/v2/trades/stats',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());res.json({ok:true,sync,...analyzerFromState(state,req.wisdoUser.id,{accountId:req.query.account_id||'',period:req.query.period||'month'})})});
 
-  app.get('/api/v2/analyzer/portfolio',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());res.json({ok:true,period:req.query.period||'month',sync,...analyzerFromState(state,req.wisdoUser.id,{accountId:req.query.account_id||'',period:req.query.period||'month'})})});
-  app.get('/api/v2/analyzer/trends',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());res.json({ok:true,sync,...buildTrendAnalytics(state,req.wisdoUser.id,req.query.account_id||'')})});
-  app.get('/api/v2/analyzer/heatmap',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());let rows=Object.values(state.trades).filter(t=>String(t.user_id)===String(req.wisdoUser.id)&&t.status==='closed');if(req.query.account_id)rows=rows.filter(t=>String(t.account_id)===String(req.query.account_id));const bySymbol={};for(const t of rows)bySymbol[t.symbol]=(bySymbol[t.symbol]||0)+num(t.pnl);res.json({ok:true,sync,symbols:Object.entries(bySymbol).map(([symbol,pnl])=>({symbol,pnl,trades:rows.filter(t=>t.symbol===symbol).length})).sort((a,b)=>b.pnl-a.pnl),dataSource:rows.length?'mt4_reporter_ledger':'waiting_for_closed_trades'})});
+  app.get('/api/v2/analyzer/portfolio',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());res.json({ok:true,period:req.query.period||'month',sync,...analyzerFromState(state,req.wisdoUser.id,{accountId:req.query.account_id||'',period:req.query.period||'month'})})});
+  app.get('/api/v2/analyzer/trends',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());res.json({ok:true,sync,...buildTrendAnalytics(state,req.wisdoUser.id,req.query.account_id||'')})});
+  app.get('/api/v2/analyzer/heatmap',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());let rows=Object.values(state.trades).filter(t=>String(t.user_id)===String(req.wisdoUser.id)&&t.status==='closed');if(req.query.account_id)rows=rows.filter(t=>String(t.account_id)===String(req.query.account_id));const bySymbol={};for(const t of rows)bySymbol[t.symbol]=(bySymbol[t.symbol]||0)+num(t.pnl);res.json({ok:true,sync,symbols:Object.entries(bySymbol).map(([symbol,pnl])=>({symbol,pnl,trades:rows.filter(t=>t.symbol===symbol).length})).sort((a,b)=>b.pnl-a.pnl),dataSource:rows.length?'mt4_reporter_ledger':'waiting_for_closed_trades'})});
   app.get('/api/v2/analyzer/export.csv',requireUser,async(req,res)=>{const state=ensureMajorState(await loadEcosystemState());const rows=Object.values(state.trades).filter(t=>String(t.user_id)===String(req.wisdoUser.id));const keys=['id','account_id','symbol','side','lot_size','open_price','close_price','pnl','status','opened_at','closed_at'];const csv=[keys.join(','),...rows.map(r=>keys.map(k=>JSON.stringify(r[k]??'')).join(','))].join('\n');res.type('text/csv').set('content-disposition','attachment; filename="wisdo-trades.csv"').send(csv)});
 
-  app.get('/api/v2/alerts',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());const uid=String(req.wisdoUser.id);const native=state.alerts[uid]||[];const legacy=(state.notification_events||[]).filter(a=>String(a.userId||a.user_id)===uid).map(a=>({id:a.id,user_id:uid,type:String(a.type||'system').toLowerCase().replace(/\s+/g,'_'),title:a.title||a.type||'WISDO alert',body:a.message||a.body||'',metadata:a.metadata||{},read_at:a.read_at||(a.read_status==='read'?a.createdAt:null),created_at:a.created_at||a.createdAt||nowIso()}));const seen=new Set();const alerts=[...native,...legacy].filter(a=>{const key=String(a.id||a.metadata?.eventKey||`${a.type}:${a.title}:${a.created_at}`);if(seen.has(key))return false;seen.add(key);return !parseBool(req.query.unread_only)||!a.read_at}).sort((a,b)=>new Date(b.created_at||0)-new Date(a.created_at||0)).slice(0,clamp(req.query.limit||250,1,1000));res.json({ok:true,alerts,sync,dataSource:alerts.length?'live_event_ledger':'waiting_for_events',health:Object.values(state.tradingAccounts).filter(a=>String(a.user_id)===uid).map(a=>({accountId:a.id,status:a.status,reporterConnected:a.reporter_connected,terminalConnected:a.terminal_connected,expertEnabled:a.expert_enabled,lastSyncAt:a.last_sync_at}))})});
+  app.get('/api/v2/alerts',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());const uid=String(req.wisdoUser.id);const native=state.alerts[uid]||[];const legacy=(state.notification_events||[]).filter(a=>String(a.userId||a.user_id)===uid).map(a=>({id:a.id,user_id:uid,type:String(a.type||'system').toLowerCase().replace(/\s+/g,'_'),title:a.title||a.type||'WISDO alert',body:a.message||a.body||'',metadata:a.metadata||{},read_at:a.read_at||(a.read_status==='read'?a.createdAt:null),created_at:a.created_at||a.createdAt||nowIso()}));const seen=new Set();const alerts=[...native,...legacy].filter(a=>{const key=String(a.id||a.metadata?.eventKey||`${a.type}:${a.title}:${a.created_at}`);if(seen.has(key))return false;seen.add(key);return !parseBool(req.query.unread_only)||!a.read_at}).sort((a,b)=>new Date(b.created_at||0)-new Date(a.created_at||0)).slice(0,clamp(req.query.limit||250,1,1000));res.json({ok:true,alerts,sync,dataSource:alerts.length?'live_event_ledger':'waiting_for_events',health:Object.values(state.tradingAccounts).filter(a=>String(a.user_id)===uid).map(a=>({accountId:a.id,status:a.status,reporterConnected:a.reporter_connected,terminalConnected:a.terminal_connected,expertEnabled:a.expert_enabled,lastSyncAt:a.last_sync_at}))})});
   app.patch('/api/v2/alerts/:id/read',requireUser,async(req,res)=>{const alert=await mutate(loadEcosystemState,saveEcosystemState,state=>{const a=(state.alerts[req.wisdoUser.id]||[]).find(x=>x.id===req.params.id);if(!a)return null;a.read_at=nowIso();return a});if(!alert)return res.status(404).json({ok:false,error:'Alert not found.'});res.json({ok:true,alert})});
   app.post('/api/v2/alerts/read-all',requireUser,async(req,res)=>{await mutate(loadEcosystemState,saveEcosystemState,state=>{for(const a of state.alerts[req.wisdoUser.id]||[])a.read_at ||= nowIso();return true});res.json({ok:true})});
   app.get('/api/v2/events',requireUser,(req,res)=>{res.set({'content-type':'text/event-stream','cache-control':'no-cache','connection':'keep-alive'});res.flushHeaders?.();const send=()=>res.write(`event: heartbeat\ndata: ${JSON.stringify({time:nowIso(),userId:req.wisdoUser.id})}\n\n`);send();const timer=setInterval(send,25000);req.on('close',()=>clearInterval(timer))});
