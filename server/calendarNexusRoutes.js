@@ -4,7 +4,7 @@ import {encryptCredential,decryptCredential} from './security.js';
 import {GOOGLE_CALENDAR_SCOPE,CalendarError,validateDay,validateZone,ledgerForAccount,summarizeDay,buildDailyEvent,buildPlannerEvent,publicGoogleEvent,oauthChallenge,stateHash,googleJson,tokenRequest,calendarPath} from '../services/calendarNexusService.js';
 
 const PREFIX='/api/v2/calendar/google';
-export function registerCalendarNexusRoutes(app,{requireUser,loadEcosystemState,synchronizeLedger,config={},logger}) {
+export function registerCalendarNexusRoutes(app,{requireUser,loadEcosystemState,synchronizeLedger,readTradeArchive,config={},logger}) {
   const env=process.env;
   const base=()=>String(env.PUBLIC_BASE_URL||config?.api?.publicBaseUrl||'').replace(/\/$/,'');
   const callback=()=>base()+PREFIX+'/callback';
@@ -50,7 +50,8 @@ export function registerCalendarNexusRoutes(app,{requireUser,loadEcosystemState,
     const acc=initial.tradingAccounts?.[accountId];
     if(!acc||String(acc.user_id)!==uid(req))throw new CalendarError('Trading account not found.',404);
     if(synchronizeLedger)await synchronizeLedger(uid(req),accountId).catch(()=>null);
-    return ledgerForAccount(await loadEcosystemState(),uid(req),accountId,zone);
+    const archive=readTradeArchive?await readTradeArchive(uid(req),accountId).catch(()=>null):null;
+    return ledgerForAccount(await loadEcosystemState(),uid(req),accountId,zone,archive);
   }
   app.get('/api/v2/calendar/ledger',requireUser,route(async(req,res)=>res.json({ok:true,...await ledger(req)})));
   app.get(PREFIX+'/status',requireUser,route(async(req,res)=>{

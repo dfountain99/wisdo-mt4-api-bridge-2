@@ -107,6 +107,7 @@ test('PostgreSQL snapshot persistence retries deadlocks and keeps global prune o
     appendHistory: true,
     historyRecord: { accountId: '1:Demo', discordUserId: 'owner', receivedAt: now, snapshot: { balance: 100 } },
   });
+  await store.pruneFlight;
   assert.equal(deadlockInjected, true);
   assert.equal(transactionSql.filter((sql) => /^begin$/i.test(sql.trim())).length, 2);
   assert.match(transactionSql.join('\n'), /pg_advisory_xact_lock/);

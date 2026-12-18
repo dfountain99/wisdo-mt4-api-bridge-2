@@ -1,11 +1,11 @@
-CultureCoin MT4 Reporter v1.65 - account data recovery
+CultureCoin MT4 Reporter v1.66 - account data recovery
 
 INSTALL / UPGRADE
 1. Extract this package into a temporary folder.
 2. In MT4 choose File -> Open Data Folder -> MQL4 -> Experts.
 3. Copy CultureCoin_MT4_Reporter.mq4 and the accompanying include folder into Experts (merge folders; retain existing files).
 4. Open the MQ4 in MetaEditor, compile and require zero errors. This is a source package, not a compiled EX4.
-5. Remove the previous Reporter chart instance and attach the compiled v1.65 to ONE chart per account.
+5. Remove the previous Reporter chart instance and attach the compiled v1.66 to ONE chart per account.
 6. Keep existing pairing code, API key (if used), broker settings and authorized execution settings. For reporting-only use, leave copy trading disabled and disable manual/profit execution unless expressly authorized.
 7. SyncUrl: https://wisdo-mt4-api-bridge.onrender.com/mt4-sync
 8. Allow the base URL https://wisdo-mt4-api-bridge.onrender.com in Tools -> Options -> Expert Advisors -> WebRequest.
@@ -16,7 +16,7 @@ DATA HEALTH
 Data LIVE means a recent snapshot was accepted; command polling is reported independently. A coalesced HTTP 202 does not advance Last Sync. A failed snapshot remains visible even when command polling succeeds. On the website select the matching account and refresh.
 
 HISTORY
-The v1.65 Reporter can send up to 200 loaded, prior-day closed market orders from the last 30 broker-calendar days every 5 minutes (IncludeRecentHistoryBackfill=true). The server retains deduplicated closed tickets subject to its ledger limits. No historical equity samples or missing trades are invented. The current-day P/L is unchanged by backfill. Older terminal history beyond the bounded batch is not imported by this package. No history import sends trade execution commands.
+The v1.66 Reporter sends up to 200 prior-day closed market orders per acknowledged history batch, approximately every 30 seconds, until all loaded history has been scanned. In MT4 Account History, right-click and select All History, then keep the terminal running. The server durably deduplicates the reported tickets. No historical equity samples or missing trades are invented. The current-day P/L is unchanged by backfill. No history import sends execution commands.
 
 Test on a demo terminal before replacing a live Reporter. 
 

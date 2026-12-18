@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { registerCalendarNexusRoutes } from './calendarNexusRoutes.js';
 import { registerNexusV3Routes } from './nexusV3Routes.js';
+import { archiveLegacyClosedRows, listArchivedClosedTrades, mergeArchivedTrades, deleteArchivedTradeRecords } from '../services/mt4TradeArchive.js';
 import { recordNexusSample, deleteNexusRecords } from '../services/nexusTelemetryStore.js';
 import { securityPrivacyPage, smartHomeTrustCenterPage, ambientLifeOsPage } from './ambientSettingsView.js';
 import { presenceStudioPage } from './presenceStudioView.js';
@@ -465,16 +466,37 @@ function buildAccountTradeLookup(state, accountId) {
   return lookup;
 }
 
-function pruneAccountTradeLedger(state, accountId) {
+export async function pruneAccountTradeLedger(state, accountId, userId) {
   const limit = Math.max(100, Math.min(5000, Number(process.env.WISDO_PRODUCT_TRADES_PER_ACCOUNT_LIMIT || 1000)));
-  const rows = Object.values(state.trades || {}).filter((trade) => String(trade?.account_id || '') === String(accountId));
+  const rows = Object.values(state.trades || {}).filter(t=>String(t.account_id)===String(accountId)&&String(t.user_id)===String(userId));
   if (rows.length <= limit) return;
-  const open = rows.filter((trade) => ['open', 'closing', 'closed_pending_history'].includes(String(trade?.status || '')));
-  const closed = rows.filter((trade) => !open.includes(trade)).sort((a, b) =>
-    new Date(b?.closed_at || b?.updated_at || b?.opened_at || 0) - new Date(a?.closed_at || a?.updated_at || a?.opened_at || 0)
-  );
-  const keep = new Set([...open, ...closed.slice(0, Math.max(0, limit - open.length))].map((trade) => String(trade.id || '')));
-  for (const trade of rows) if (!keep.has(String(trade.id || ''))) delete state.trades[trade.id];
+  const closed = rows.filter(t=>t.status==='closed').sort((a,b)=>Date.parse(a.closed_at||a.opened_at||0)-Date.parse(b.closed_at||b.opened_at||0));
+  // Never discard a row until durable owner-scoped storage has confirmed it.
+  const candidates=closed.slice(0,Math.min(200,rows.length-limit));
+  if(!candidates.length)return;
+  try {
+    const outcome=await settleWithin(archiveLegacyClosedRows(userId,accountId,candidates),500);
+    if(outcome.status==='fulfilled')for(const id of outcome.value)delete state.trades[id];
+  } catch { /* Preserve the working ledger if PostgreSQL is unavailable. */ }
+}
+
+const archiveReads=new Map();
+async function readArchiveWithinBudget(userId,accounts,options={}) {
+  const key=JSON.stringify([String(userId),accounts,options]);
+  let flight=archiveReads.get(key);
+  if(!flight){
+    if(archiveReads.size>=8)return {available:false,rows:[],truncated:false,next:null};
+    flight=listArchivedClosedTrades(userId,accounts,options).finally(()=>archiveReads.delete(key));
+    archiveReads.set(key,flight);
+  }
+  const result=await settleWithin(flight,1200);
+  return result.status==='fulfilled'?result.value:{available:false,rows:[],truncated:false,next:null};
+}
+async function archivedReadState(state,userId,accountId='',options={}) {
+  const accounts=Object.entries(state.tradingAccounts||{}).filter(([id,a])=>String(a.user_id)===String(userId)&&(!accountId||String(id)===String(accountId))).map(([id])=>id);
+  const archive=await readArchiveWithinBudget(userId,accounts,options);
+  const trades=mergeArchivedTrades(Object.values(state.trades||{}),archive.rows||[],userId,accounts);
+  return {...state,trades:Object.fromEntries(trades.map(t=>[t.id,t])),historyArchive:{available:archive.available,truncated:archive.truncated,next:archive.next}};
 }
 
 const REPORTER_PRODUCT_CORE_SECTIONS = [
@@ -494,7 +516,7 @@ const REPORTER_PRODUCT_SECTIONS = REPORTER_PRODUCT_FULL_SECTIONS;
 
 export async function ingestReporterSnapshotToProductState({ connectionRecord, latestSnapshotRecord, signalSummary = {}, lowMemoryRelayMode = false, recoveryOnly = false, loadEcosystemState, saveEcosystemState }) {
   if (!connectionRecord?.accountId || !latestSnapshotRecord?.snapshot) return { openUpserts: 0, closedUpserts: 0, alerts: 0 };
-  const result = await mutate(loadEcosystemState, saveEcosystemState, (state) => {
+  const result = await mutate(loadEcosystemState, saveEcosystemState, async (state) => {
     const snapshot = latestSnapshotRecord.snapshot || {};
     const userId = String(connectionRecord.discordUserId || latestSnapshotRecord.discordUserId || '');
     const accountId = String(connectionRecord.accountId);
@@ -692,7 +714,7 @@ export async function ingestReporterSnapshotToProductState({ connectionRecord, l
       });
       state.relayDiagnostics = state.relayDiagnostics.slice(0, Math.max(100, Number(process.env.WISDO_RELAY_DIAGNOSTIC_LIMIT || 500)));
     }
-    pruneAccountTradeLedger(state, accountId);
+    await pruneAccountTradeLedger(state, accountId, userId);
     return { openUpserts, closedUpserts, alerts, accountId, userId, newlyClosedLeaderTrades, lightweight: lowMemoryRelayMode };
   }, { sections: lowMemoryRelayMode ? REPORTER_PRODUCT_LEDGER_SECTIONS : REPORTER_PRODUCT_FULL_SECTIONS });
   if (!result?.skipped) recordNexusSample(connectionRecord,latestSnapshotRecord);
@@ -1302,10 +1324,12 @@ function analyzeTrades(trades=[]){ const closed=trades.filter(t=>t.status==='clo
 export function registerMajorUpgradeRoutes(app,{config,loadEcosystemState,saveEcosystemState,mt4SyncService,mt4CommandService,copyTradingService,notificationDeliveryService,logger}){
   registerCalendarNexusRoutes(app,{
     config,requireUser,loadEcosystemState,logger,
+    readTradeArchive:(userId,accountId,opts)=>readArchiveWithinBudget(userId,[accountId],opts),
     synchronizeLedger:(userId,accountId)=>liveLedgerSyncWithinBudget({userId,accountId,mt4SyncService,loadEcosystemState,saveEcosystemState},1200)
   });
   registerNexusV3Routes(app,{
     requireUser,loadEcosystemState,mt4CommandService,config,logger,
+    readTradeArchive:(userId,accountId)=>readArchiveWithinBudget(userId,[accountId]),
     synchronizeLedger:(userId,accountId)=>liveLedgerSyncWithinBudget({userId,accountId,mt4SyncService,loadEcosystemState,saveEcosystemState},1200),
     readReporterHistory:async(userId,accountId)=>{
       const result=await settleWithin(Promise.resolve().then(()=>mt4SyncService?.repository?.getMt4SnapshotHistory?.(userId,500,accountId)||[]),900);
@@ -1492,7 +1516,7 @@ export function registerMajorUpgradeRoutes(app,{config,loadEcosystemState,saveEc
 
   app.get('/api/v2/me',requireUser,async(req,res)=>{const state=ensureMajorState(await loadEcosystemState());res.json({ok:true,user:req.wisdoUser,profile:state.profiles[req.wisdoUser.id]||null,roles:state.userRoles[req.wisdoUser.id]||[]})});
   app.patch('/api/v2/profile',requireUser,async(req,res)=>{const profile=await mutate(loadEcosystemState,saveEcosystemState,state=>{const previous=state.profiles[req.wisdoUser.id]||{};const themes=['midnight','cobalt','emerald','violet','gold','ember','light'];const backgrounds=['mesh','terminal','motion-a','motion-b','solid'];state.profiles[req.wisdoUser.id]={...previous,id:req.wisdoUser.id,email:req.body.email||previous.email||req.wisdoUser.email||'',full_name:req.body.full_name??previous.full_name,country:req.body.country??previous.country,timezone:req.body.timezone??previous.timezone??'UTC',avatar_url:req.body.avatar_url??previous.avatar_url,theme:themes.includes(req.body.theme)?req.body.theme:(previous.theme||'midnight'),background:backgrounds.includes(req.body.background)?req.body.background:(previous.background||'mesh'),updated_at:nowIso(),created_at:previous.created_at||nowIso()};audit(state,req.wisdoUser.id,'profile.updated','Profile',req.wisdoUser.id,{theme:state.profiles[req.wisdoUser.id].theme,background:state.profiles[req.wisdoUser.id].background});return state.profiles[req.wisdoUser.id]});res.json({ok:true,profile})});
-  app.delete('/api/v2/me',requireUser,async(req,res)=>{await mutate(loadEcosystemState,saveEcosystemState,state=>{const uid=String(req.wisdoUser.id);delete state.profiles[uid];delete state.userRoles[uid];for(const [k,v] of Object.entries(state.tradingAccounts))if(String(v.user_id)===uid){tombstoneAccount(state,v);delete state.tradingAccounts[k];}for(const [k,v] of Object.entries(state.copierRules))if(String(v.user_id)===uid)delete state.copierRules[k];for(const [k,v] of Object.entries(state.trades))if(String(v.user_id)===uid)delete state.trades[k];delete state.alerts[uid];audit(state,uid,'account.deleted','User',uid);return true});await deleteNexusRecords(req.wisdoUser.id);res.json({ok:true,deleted:true})});
+  app.delete('/api/v2/me',requireUser,async(req,res)=>{await mutate(loadEcosystemState,saveEcosystemState,state=>{const uid=String(req.wisdoUser.id);delete state.profiles[uid];delete state.userRoles[uid];for(const [k,v] of Object.entries(state.tradingAccounts))if(String(v.user_id)===uid){tombstoneAccount(state,v);delete state.tradingAccounts[k];}for(const [k,v] of Object.entries(state.copierRules))if(String(v.user_id)===uid)delete state.copierRules[k];for(const [k,v] of Object.entries(state.trades))if(String(v.user_id)===uid)delete state.trades[k];delete state.alerts[uid];audit(state,uid,'account.deleted','User',uid);return true});await deleteNexusRecords(req.wisdoUser.id);await deleteArchivedTradeRecords(req.wisdoUser.id);res.json({ok:true,deleted:true})});
 
   app.get('/api/v2/accounts',requireUser,async(req,res)=>{const startedAt=Date.now();const result=await listAccountsWithinBudget({userId:req.wisdoUser.id,mt4SyncService,loadEcosystemState,saveEcosystemState});res.set('Cache-Control','private, no-store');res.json({ok:true,...result,responseMs:Date.now()-startedAt})});
   app.post('/api/v2/accounts',requireUser,async(req,res)=>{
@@ -1602,8 +1626,8 @@ export function registerMajorUpgradeRoutes(app,{config,loadEcosystemState,saveEc
     const uid=String(req.wisdoUser.id);const cached=accountListCacheByUser.get(uid);if(cached){const rows=(cached.result.accounts||[]).map(row=>row.id===account.id?account:row);cacheAccountList(uid,{...cached.result,accounts:rows,source:'role-hot-update'});} 
     res.json({ok:true,account,responseMs:Date.now()-startedAt,responseMode:'hot-state-write',databaseFlush:'deferred'});
   });
-  app.delete('/api/v2/accounts/:id',requireUser,async(req,res)=>{const removed=await mutate(loadEcosystemState,saveEcosystemState,state=>{if(!ownAccount(state,req.wisdoUser.id,req.params.id))return null;const r=state.tradingAccounts[req.params.id];tombstoneAccount(state,r);delete state.tradingAccounts[req.params.id];for(const [k,v] of Object.entries(state.copierRules))if(v.master_id===req.params.id||v.slave_id===req.params.id)delete state.copierRules[k];audit(state,req.wisdoUser.id,'account.deleted','TradingAccount',req.params.id,{tombstoned:true});return r});if(!removed)return res.status(404).json({ok:false,error:'Account not found.'});accountListCacheByUser.delete(String(req.wisdoUser.id));await deleteNexusRecords(req.wisdoUser.id,req.params.id);res.json({ok:true,removed:{...removed,encrypted_credentials:undefined}})});
-  app.delete('/api/v2/admin/accounts/:id',requireUser,requireAdmin,async(req,res)=>{const removed=await mutate(loadEcosystemState,saveEcosystemState,state=>{const r=state.tradingAccounts[req.params.id];if(!r)return null;tombstoneAccount(state,r);delete state.tradingAccounts[req.params.id];for(const [k,v] of Object.entries(state.copierRules))if(v.master_id===req.params.id||v.slave_id===req.params.id)delete state.copierRules[k];audit(state,req.wisdoUser.id,'admin.account_deleted','TradingAccount',req.params.id,{ownerUserId:r.user_id,tombstoned:true});return r});if(!removed)return res.status(404).json({ok:false,error:'Account not found.'});await deleteNexusRecords(removed.user_id,req.params.id);res.json({ok:true,removed:sanitizeAccount(removed),deletedByAdmin:true})});
+  app.delete('/api/v2/accounts/:id',requireUser,async(req,res)=>{const removed=await mutate(loadEcosystemState,saveEcosystemState,state=>{if(!ownAccount(state,req.wisdoUser.id,req.params.id))return null;const r=state.tradingAccounts[req.params.id];tombstoneAccount(state,r);delete state.tradingAccounts[req.params.id];for(const [k,v] of Object.entries(state.copierRules))if(v.master_id===req.params.id||v.slave_id===req.params.id)delete state.copierRules[k];audit(state,req.wisdoUser.id,'account.deleted','TradingAccount',req.params.id,{tombstoned:true});return r});if(!removed)return res.status(404).json({ok:false,error:'Account not found.'});accountListCacheByUser.delete(String(req.wisdoUser.id));await deleteNexusRecords(req.wisdoUser.id,req.params.id);await deleteArchivedTradeRecords(req.wisdoUser.id,req.params.id);res.json({ok:true,removed:{...removed,encrypted_credentials:undefined}})});
+  app.delete('/api/v2/admin/accounts/:id',requireUser,requireAdmin,async(req,res)=>{const removed=await mutate(loadEcosystemState,saveEcosystemState,state=>{const r=state.tradingAccounts[req.params.id];if(!r)return null;tombstoneAccount(state,r);delete state.tradingAccounts[req.params.id];for(const [k,v] of Object.entries(state.copierRules))if(v.master_id===req.params.id||v.slave_id===req.params.id)delete state.copierRules[k];audit(state,req.wisdoUser.id,'admin.account_deleted','TradingAccount',req.params.id,{ownerUserId:r.user_id,tombstoned:true});return r});if(!removed)return res.status(404).json({ok:false,error:'Account not found.'});await deleteNexusRecords(removed.user_id,req.params.id);await deleteArchivedTradeRecords(removed.user_id,req.params.id);res.json({ok:true,removed:sanitizeAccount(removed),deletedByAdmin:true})});
   app.post('/api/v2/accounts/:id/test',requireUser,async(req,res)=>{const result=await synchronizeReporterAccounts({userId:req.wisdoUser.id,mt4SyncService,loadEcosystemState,saveEcosystemState});const account=result.accounts.find(row=>row.id===req.params.id);if(!account)return res.status(404).json({ok:false,error:'Account not found.'});const connected=Boolean(account.reporter_connected);res.json({ok:true,connected,status:account.status,account,message:connected?`Reporter heartbeat found. Equity ${account.equity} and balance ${account.balance} are live.`:`Account identity is saved, but no fresh Reporter heartbeat matches ${account.account_number} on ${account.server}. Paste the pairing code into the Reporter and confirm WebRequest.`})});
   app.post('/api/v2/accounts/:id/sync',requireUser,async(req,res)=>{const state=ensureMajorState(await loadEcosystemState());if(!ownAccount(state,req.wisdoUser.id,req.params.id))return res.status(404).json({ok:false,error:'Account not found.'});try{const command=await mt4CommandService.queueCommandForAccount(req.wisdoUser.id,req.params.id,'SYNC_ACCOUNT',{accountId:req.params.id,immediate:true});res.json({ok:true,queued:true,command})}catch(e){res.status(400).json({ok:false,error:e.message,validation:e.validation})}});
   app.post('/api/v2/accounts/:id/disconnect',requireUser,async(req,res)=>{const account=await mutate(loadEcosystemState,saveEcosystemState,state=>{if(!ownAccount(state,req.wisdoUser.id,req.params.id))return null;state.tradingAccounts[req.params.id].status='disconnected';state.tradingAccounts[req.params.id].updated_at=nowIso();return state.tradingAccounts[req.params.id]});if(!account)return res.status(404).json({ok:false,error:'Account not found.'});res.json({ok:true,account:sanitizeAccount(account)})});
@@ -1816,7 +1840,14 @@ export function registerMajorUpgradeRoutes(app,{config,loadEcosystemState,saveEc
   });
   app.delete('/api/v2/calendar/items/:id',requireUser,async(req,res)=>{const removed=await mutate(loadEcosystemState,saveEcosystemState,state=>{const row=state.calendarItemsById?.[req.params.id];if(!row||String(row.ownerUserId)!==String(req.wisdoUser.id))return false;delete state.calendarItemsById[req.params.id];return true;});if(!removed)return res.status(404).json({ok:false,error:'Calendar item not found.'});res.json({ok:true,deleted:true});});
 
-  app.get('/api/v2/trades',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());let trades=Object.values(state.trades).filter(t=>String(t.user_id)===String(req.wisdoUser.id));if(req.query.account_id)trades=trades.filter(t=>String(t.account_id)===String(req.query.account_id));if(req.query.status)trades=trades.filter(t=>t.status===req.query.status);trades.sort((a,b)=>new Date(b.opened_at||b.updated_at||0)-new Date(a.opened_at||a.updated_at||0));res.json({ok:true,trades:trades.slice(0,clamp(req.query.limit||500,1,2000)),sync,dataSource:trades.length?'mt4_reporter_ledger':'waiting_for_reporter_trade_data'})});
+  app.get('/api/v2/trades',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=await archivedReadState(ensureMajorState(await loadEcosystemState()),req.wisdoUser.id,req.query.account_id||'');let trades=Object.values(state.trades).filter(t=>String(t.user_id)===String(req.wisdoUser.id));if(req.query.account_id)trades=trades.filter(t=>String(t.account_id)===String(req.query.account_id));if(req.query.status)trades=trades.filter(t=>t.status===req.query.status);trades.sort((a,b)=>new Date(b.opened_at||b.updated_at||0)-new Date(a.opened_at||a.updated_at||0));res.json({ok:true,trades:trades.slice(0,clamp(req.query.limit||500,1,2000)),sync,historyArchive:state.historyArchive,dataSource:trades.length?'mt4_reporter_ledger':'waiting_for_reporter_trade_data'})});
+  app.get('/api/v2/trades/history',requireUser,async(req,res)=>{
+    const state=ensureMajorState(await loadEcosystemState()),accountId=String(req.query.account_id||'');
+    if(!ownAccount(state,req.wisdoUser.id,accountId))return res.status(404).json({ok:false,error:'Account not found.'});
+    const archive=await readArchiveWithinBudget(req.wisdoUser.id,[accountId],{limit:req.query.limit||500,beforeAt:req.query.before_at,beforeTicket:req.query.before_ticket});
+    if(!archive.available)return res.status(503).json({ok:false,error:'Trade archive temporarily unavailable. Retry shortly.'});
+    res.json({ok:true,...archive});
+  });
   app.post('/api/v2/trades',requireUser,async(req,res)=>{const state=ensureMajorState(await loadEcosystemState());if(!ownAccount(state,req.wisdoUser.id,req.body.account_id))return res.status(400).json({ok:false,error:'Account not found.'});const side=req.body.side==='sell'?'sell':'buy';const symbol=normalizeSymbol(req.body.symbol);if(!symbol)return res.status(400).json({ok:false,error:'Symbol is required.'});const trade=await mutate(loadEcosystemState,saveEcosystemState,state=>{const t={id:id('trade'),user_id:String(req.wisdoUser.id),account_id:req.body.account_id,copier_rule_id:null,source_trade_id:null,external_ticket:null,symbol,side,lot_size:num(req.body.lot_size,.01),open_price:num(req.body.open_price,null),close_price:null,stop_loss:num(req.body.stop_loss||req.body.sl,null),take_profit:num(req.body.take_profit||req.body.tp,null),commission:0,swap:0,pnl:null,status:'open',opened_at:nowIso(),closed_at:null,copy_latency_ms:null};state.trades[t.id]=t;return t});try{const command=await mt4CommandService.queueCommandForAccount(req.wisdoUser.id,trade.account_id,'MARKET_ORDER',{accountId:trade.account_id,symbol:trade.symbol,side:trade.side,lots:trade.lot_size,stopLoss:trade.stop_loss,takeProfit:trade.take_profit,confirmation:req.body.confirmation});res.status(201).json({ok:true,trade,command})}catch(e){await mutate(loadEcosystemState,saveEcosystemState,state=>{state.trades[trade.id].status='error';return true});res.status(400).json({ok:false,error:e.message,validation:e.validation,trade})}});
   app.post('/api/v2/trades/:id/close',requireUser,async(req,res)=>{const state=ensureMajorState(await loadEcosystemState());const trade=state.trades[req.params.id];if(!trade||String(trade.user_id)!==String(req.wisdoUser.id))return res.status(404).json({ok:false,error:'Trade not found.'});try{const command=await mt4CommandService.queueCommandForAccount(req.wisdoUser.id,trade.account_id,'CLOSE_BY_TICKET',{accountId:trade.account_id,ticket:trade.external_ticket||trade.id,confirmation:req.body.confirmation,immediate:true,priority:5000,ttlMinutes:2});res.json({ok:true,queued:true,immediate:true,command})}catch(e){res.status(400).json({ok:false,error:e.message,validation:e.validation})}});
   app.post('/api/v2/trades/close-bulk',requireUser,(req,res)=>queueBulkClose(req,res));
@@ -1826,7 +1857,7 @@ export function registerMajorUpgradeRoutes(app,{config,loadEcosystemState,saveEc
   app.get('/api/v2/trades/compound-trackers',requireUser,async(req,res)=>{const state=ensureMajorState(await loadEcosystemState());res.json({ok:true,trackers:listCloseTrackers(state,req.wisdoUser.id,req.query.account_id||'',req.query.limit||20)})});
   app.get('/api/v2/trades/compound-report',requireUser,async(req,res)=>{
     const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});
-    const state=ensureMajorState(await loadEcosystemState());
+    const state=await archivedReadState(ensureMajorState(await loadEcosystemState()),req.wisdoUser.id,req.query.account_id||'');
     const laneId=String(req.query.lane_id||'');
     if(laneId){const lane=state.cultureLanesById?.[laneId];if(!lane||!laneAccessibleTo(lane,req.wisdoUser.id))return res.status(404).json({ok:false,error:'Culture Lane not found.'});}
     const report=buildCompoundTrackerReport(state,req.wisdoUser.id,{accountId:String(req.query.account_id||''),laneId,period:String(req.query.period||'30d'),trackerLimit:req.query.limit||100});
@@ -1842,12 +1873,12 @@ export function registerMajorUpgradeRoutes(app,{config,loadEcosystemState,saveEc
     if(!goals)return res.status(404).json({ok:false,error:'Tracker scope not found.'});
     res.json({ok:true,goals});
   });
-  app.get('/api/v2/trades/stats',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());res.json({ok:true,sync,...analyzerFromState(state,req.wisdoUser.id,{accountId:req.query.account_id||'',period:req.query.period||'month'})})});
+  app.get('/api/v2/trades/stats',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=await archivedReadState(ensureMajorState(await loadEcosystemState()),req.wisdoUser.id,req.query.account_id||'');res.json({ok:true,sync,...analyzerFromState(state,req.wisdoUser.id,{accountId:req.query.account_id||'',period:req.query.period||'month'})})});
 
-  app.get('/api/v2/analyzer/portfolio',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());res.json({ok:true,period:req.query.period||'month',sync,...analyzerFromState(state,req.wisdoUser.id,{accountId:req.query.account_id||'',period:req.query.period||'month'})})});
-  app.get('/api/v2/analyzer/trends',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());res.json({ok:true,sync,...buildTrendAnalytics(state,req.wisdoUser.id,req.query.account_id||'')})});
-  app.get('/api/v2/analyzer/heatmap',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());let rows=Object.values(state.trades).filter(t=>String(t.user_id)===String(req.wisdoUser.id)&&t.status==='closed');if(req.query.account_id)rows=rows.filter(t=>String(t.account_id)===String(req.query.account_id));const bySymbol={};for(const t of rows)bySymbol[t.symbol]=(bySymbol[t.symbol]||0)+num(t.pnl);res.json({ok:true,sync,symbols:Object.entries(bySymbol).map(([symbol,pnl])=>({symbol,pnl,trades:rows.filter(t=>t.symbol===symbol).length})).sort((a,b)=>b.pnl-a.pnl),dataSource:rows.length?'mt4_reporter_ledger':'waiting_for_closed_trades'})});
-  app.get('/api/v2/analyzer/export.csv',requireUser,async(req,res)=>{const state=ensureMajorState(await loadEcosystemState());const rows=Object.values(state.trades).filter(t=>String(t.user_id)===String(req.wisdoUser.id));const keys=['id','account_id','symbol','side','lot_size','open_price','close_price','pnl','status','opened_at','closed_at'];const csv=[keys.join(','),...rows.map(r=>keys.map(k=>JSON.stringify(r[k]??'')).join(','))].join('\n');res.type('text/csv').set('content-disposition','attachment; filename="wisdo-trades.csv"').send(csv)});
+  app.get('/api/v2/analyzer/portfolio',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=await archivedReadState(ensureMajorState(await loadEcosystemState()),req.wisdoUser.id,req.query.account_id||'');res.json({ok:true,period:req.query.period||'month',sync,...analyzerFromState(state,req.wisdoUser.id,{accountId:req.query.account_id||'',period:req.query.period||'month'})})});
+  app.get('/api/v2/analyzer/trends',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=await archivedReadState(ensureMajorState(await loadEcosystemState()),req.wisdoUser.id,req.query.account_id||'');res.json({ok:true,sync,...buildTrendAnalytics(state,req.wisdoUser.id,req.query.account_id||'')})});
+  app.get('/api/v2/analyzer/heatmap',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=await archivedReadState(ensureMajorState(await loadEcosystemState()),req.wisdoUser.id,req.query.account_id||'');let rows=Object.values(state.trades).filter(t=>String(t.user_id)===String(req.wisdoUser.id)&&t.status==='closed');if(req.query.account_id)rows=rows.filter(t=>String(t.account_id)===String(req.query.account_id));const bySymbol={};for(const t of rows)bySymbol[t.symbol]=(bySymbol[t.symbol]||0)+num(t.pnl);res.json({ok:true,sync,symbols:Object.entries(bySymbol).map(([symbol,pnl])=>({symbol,pnl,trades:rows.filter(t=>t.symbol===symbol).length})).sort((a,b)=>b.pnl-a.pnl),dataSource:rows.length?'mt4_reporter_ledger':'waiting_for_closed_trades'})});
+  app.get('/api/v2/analyzer/export.csv',requireUser,async(req,res)=>{const state=await archivedReadState(ensureMajorState(await loadEcosystemState()),req.wisdoUser.id,req.query.account_id||'');const rows=Object.values(state.trades).filter(t=>String(t.user_id)===String(req.wisdoUser.id));const keys=['id','account_id','symbol','side','lot_size','open_price','close_price','pnl','status','opened_at','closed_at'];const csv=[keys.join(','),...rows.map(r=>keys.map(k=>JSON.stringify(r[k]??'')).join(','))].join('\n');res.type('text/csv').set('content-disposition','attachment; filename="wisdo-trades.csv"').send(csv)});
 
   app.get('/api/v2/alerts',requireUser,async(req,res)=>{const sync=await liveLedgerSyncWithinBudget({userId:req.wisdoUser.id,accountId:req.query.account_id||'',mt4SyncService,loadEcosystemState,saveEcosystemState});const state=ensureMajorState(await loadEcosystemState());const uid=String(req.wisdoUser.id);const native=state.alerts[uid]||[];const legacy=(state.notification_events||[]).filter(a=>String(a.userId||a.user_id)===uid).map(a=>({id:a.id,user_id:uid,type:String(a.type||'system').toLowerCase().replace(/\s+/g,'_'),title:a.title||a.type||'WISDO alert',body:a.message||a.body||'',metadata:a.metadata||{},read_at:a.read_at||(a.read_status==='read'?a.createdAt:null),created_at:a.created_at||a.createdAt||nowIso()}));const seen=new Set();const alerts=[...native,...legacy].filter(a=>{const key=String(a.id||a.metadata?.eventKey||`${a.type}:${a.title}:${a.created_at}`);if(seen.has(key))return false;seen.add(key);return !parseBool(req.query.unread_only)||!a.read_at}).sort((a,b)=>new Date(b.created_at||0)-new Date(a.created_at||0)).slice(0,clamp(req.query.limit||250,1,1000));res.json({ok:true,alerts,sync,dataSource:alerts.length?'live_event_ledger':'waiting_for_events',health:Object.values(state.tradingAccounts).filter(a=>String(a.user_id)===uid).map(a=>({accountId:a.id,status:a.status,reporterConnected:a.reporter_connected,terminalConnected:a.terminal_connected,expertEnabled:a.expert_enabled,lastSyncAt:a.last_sync_at}))})});
   app.patch('/api/v2/alerts/:id/read',requireUser,async(req,res)=>{const alert=await mutate(loadEcosystemState,saveEcosystemState,state=>{const a=(state.alerts[req.wisdoUser.id]||[]).find(x=>x.id===req.params.id);if(!a)return null;a.read_at=nowIso();return a});if(!alert)return res.status(404).json({ok:false,error:'Alert not found.'});res.json({ok:true,alert})});

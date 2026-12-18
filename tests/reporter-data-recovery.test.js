@@ -130,7 +130,7 @@ test('Nexus recovers recorded equity points even if product archive is unavailab
 
 test('Reporter source has independent snapshot successful state and bounded historical import',()=>{
   const source=readFileSync(new URL('../mql4/CultureCoin_MT4_Reporter.mq4',import.meta.url),'utf8');
-  assert.match(source,/#property version\s+"1\.65"/);
+  assert.match(source,/#property version\s+"1\.66"/);
   assert.match(source,/httpCode != 202/);
   assert.match(source,/bool accepted = SendSnapshot\(\)/);
   assert.match(source,/batchCount >= 200/);

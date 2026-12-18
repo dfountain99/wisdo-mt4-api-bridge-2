@@ -83,7 +83,7 @@
       $('[data-nx-account]').innerHTML=`<span class="${isLive()?'positive':'muted'}">● ${isLive()?'REPORTER LIVE':'REPORTER STALE / UNKNOWN'}</span> · ${esc(accountName())} · ${esc(tz)}`;
       $('[data-nx-target]').textContent=accountName();
       container.querySelectorAll('[data-nx-close]').forEach(b=>b.disabled=busy||!validTarget());
-      $('[data-nx-coverage]').textContent=(account().source==='mt4_reporter'&&!account().reporter_ledger_at?'Waiting for trade ledger synchronization. ':!isLive()&&accountId?'Account snapshot is not live. ':'')+(data.coverage?.earliest?'Recorded ledger coverage '+data.coverage.earliest+' to '+data.coverage.latest+' · retained history may be incomplete.':'No recorded closed trade coverage for this account.');
+      $('[data-nx-coverage]').textContent=(account().source==='mt4_reporter'&&!account().reporter_ledger_at?'Waiting for trade ledger synchronization. ':!isLive()&&accountId?'Account snapshot is not live. ':'')+(data.coverage?.earliest?'Recorded ledger coverage '+data.coverage.earliest+' to '+data.coverage.latest+' · '+(data.coverage?.archiveAvailable?(data.coverage.archiveTruncated?'Durable history · older pages available.':'Durable history · completeness depends on broker records.'):'Archive unavailable; retained history may be incomplete.'):'No recorded closed trade coverage for this account.');
     }
     function renderGrid(){
       const [a,b]=monthRange(),m=stats(monthRows()),max=Math.max(1,...Array.from({length:31},(_,i)=>Math.abs(stats(closedOn(dateKey(new Date(a.getFullYear(),a.getMonth(),i+1)))).net)));

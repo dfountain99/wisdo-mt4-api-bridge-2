@@ -133,6 +133,24 @@ function mergeMt4CoreAndMetadata(core = {}, metadata = {}) {
   return normalizeMt4State(merged);
 }
 
+const MT4_CORE_METADATA_MAPS = ['pairingCodes', 'connectionsByAccountId', 'accountSettingsByAccountId', 'activeAccountByUserId', 'signalTrackingByAccountId'];
+export function captureMt4MetadataBaseline(state) {
+  return Object.fromEntries(MT4_CORE_METADATA_MAPS.map(key=>[key,Object.fromEntries(Object.entries(state[key]||{}).map(([id,value])=>[id,JSON.stringify(value)]))]));
+}
+export function buildMt4MetadataDelta(before,next) {
+  const delta = {};
+  for (const key of MT4_CORE_METADATA_MAPS) {
+    delta[key] = Object.fromEntries(Object.entries(next[key]||{}).filter(([id,value])=>before[key]?.[id]!==JSON.stringify(value)));
+  }
+  for(const id of Object.keys(delta.accountSettingsByAccountId)) {
+    if(next.connectionsByAccountId?.[id]) delta.connectionsByAccountId[id]=next.connectionsByAccountId[id];
+  }
+  for(const id of Object.keys(delta.connectionsByAccountId)) {
+    if(next.accountSettingsByAccountId?.[id]) delta.accountSettingsByAccountId[id]=next.accountSettingsByAccountId[id];
+  }
+  return delta;
+}
+
 function commerceState() {
   return {
     bots: {},
@@ -420,20 +438,22 @@ export class OperatorDeskRepository {
     return tracking;
   }
 
-  async updateMt4State(updater) {
+  async updateMt4State(updater, { metadataOnly = false } = {}) {
     if (this.mt4Database?.enabled) {
       const [core, metadata] = await Promise.all([
-        this.mt4Database.exportState(),
+        this.mt4Database.exportState({includeSnapshots: !metadataOnly, includeHistory: false}),
         this.mt4Store.readHot(),
       ]);
       const current = mergeMt4CoreAndMetadata(core, metadata);
+      const baseline = captureMt4MetadataBaseline(current);
       const updated = await updater(current);
       const next = normalizeMt4State(updated || current);
       // High-frequency account/snapshot data is normalized into relational tables.
       // Sharing, linking, and copier-route metadata remains in a small legacy namespace
       // so older APIs keep working without rebuilding the full trading ecosystem object.
+      const delta=buildMt4MetadataDelta(baseline,next);
       await Promise.all([
-        this.mt4Database.importState(next, { replace: false }),
+        Object.values(delta).some(v=>Object.keys(v).length)?this.mt4Database.importState(delta, { replace: false, metadataOnly: true }):Promise.resolve(),
         this.mt4Store.write(mt4MetadataState(next)),
       ]);
       return next;
@@ -929,7 +949,7 @@ export class OperatorDeskRepository {
       state.copyLinksById ||= {};
       state.copyLinksById[saved.copyLinkId] = saved;
       return state;
-    });
+    }, { metadataOnly: true });
     return saved;
   }
 
@@ -1117,7 +1137,7 @@ export class OperatorDeskRepository {
       };
       state.copyRoutesById[routeId] = saved;
       return state;
-    });
+    }, { metadataOnly: true });
     return saved;
   }
 
@@ -1157,7 +1177,7 @@ export class OperatorDeskRepository {
       removed = route;
       delete state.copyRoutesById[routeId];
       return state;
-    });
+    }, { metadataOnly: true });
     return removed;
   }
   async renameMt4Account(discordUserId, accountId, nickname) {
