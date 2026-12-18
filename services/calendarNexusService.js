@@ -40,7 +40,7 @@ export function ledgerForAccount(state, userId, accountId, zone = 'UTC') {
   open.sort((a,b)=>Date.parse(b.opened_at||0)-Date.parse(a.opened_at||0));
   closed.sort((a,b)=>Date.parse(b.closed_at)-Date.parse(a.closed_at));
   return {
-    account:{id:String(account.id||accountId),nickname:account.nickname||account.broker||'Trading account',currency:account.currency||null,balance:account.balance??null,equity:account.equity??null,floating_pl:account.floating_pl??null,last_sync_at:account.last_sync_at??null},
+    account:{id:String(account.id||accountId),nickname:account.nickname||account.broker||'Trading account',currency:account.currency||null,balance:account.balance??null,equity:account.equity??null,floating_pl:account.floating_pl??null,last_sync_at:account.last_sync_at??null,reporter_snapshot_at:account.reporter_snapshot_at??null,reporter_ledger_at:account.reporter_ledger_at??null,source:account.source??null},
     open,closed,zone,coverage:{source:'retained_reporter_ledger',complete:false,earliest:closed.at(-1)?.calendar_date||null,latest:closed[0]?.calendar_date||null,closedCount:closed.length}
   };
 }

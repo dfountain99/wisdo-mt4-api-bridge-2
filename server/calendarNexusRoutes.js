@@ -49,7 +49,7 @@ export function registerCalendarNexusRoutes(app,{requireUser,loadEcosystemState,
     const initial=await loadEcosystemState();
     const acc=initial.tradingAccounts?.[accountId];
     if(!acc||String(acc.user_id)!==uid(req))throw new CalendarError('Trading account not found.',404);
-    if(synchronizeLedger)await synchronizeLedger(uid(req)).catch(()=>null);
+    if(synchronizeLedger)await synchronizeLedger(uid(req),accountId).catch(()=>null);
     return ledgerForAccount(await loadEcosystemState(),uid(req),accountId,zone);
   }
   app.get('/api/v2/calendar/ledger',requireUser,route(async(req,res)=>res.json({ok:true,...await ledger(req)})));

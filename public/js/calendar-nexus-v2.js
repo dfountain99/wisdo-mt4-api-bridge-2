@@ -29,7 +29,7 @@
     const shownEvents=day=>[...getLocalItems().filter(x=>{const start=x.date||localDay(x.startsAt),end=localDay(x.endsAt);return start===day||(x.type==='event'&&start&&start<day&&end&&day<end);}).map(x=>({id:x.id,title:x.title||x.body||'Note',source:'WISDO',type:x.type,allDay:!String(x.startsAt||'').includes('T'),start:x.startsAt||x.date})),...googleEvents.filter(x=>{const start=localDay(x.start),end=localDay(x.end);return start===day||(start&&start<day&&end&&day<end);}).map(x=>({...x,source:'Google'}))];
     const monthRange=()=>[new Date(cursor.getFullYear(),cursor.getMonth(),1),new Date(cursor.getFullYear(),cursor.getMonth()+1,1)];
     const monthRows=()=>{const [a,b]=monthRange();return data.closed.filter(t=>t.calendar_date>=dateKey(a)&&t.calendar_date<dateKey(b));};
-    const isLive=()=>account().last_sync_at&&Date.now()-Date.parse(account().last_sync_at)<300000;
+    const isLive=()=>{const a=account(),stamp=Date.parse(a.source==='mt4_reporter'?a.reporter_snapshot_at:a.last_sync_at);return Number.isFinite(stamp)&&Date.now()-stamp>=-5000&&Date.now()-stamp<120000;};
     const accountName=()=>account().nickname||accountId||'No account selected';
     const validTarget=()=>accountId&&String(readAccountId())===String(accountId);
     function safeNotice(message,tone='ok'){status=message;const x=$('[data-nx-status]');if(x){x.textContent=message;x.dataset.tone=tone;}notify?.(message,tone);}
@@ -83,7 +83,7 @@
       $('[data-nx-account]').innerHTML=`<span class="${isLive()?'positive':'muted'}">● ${isLive()?'REPORTER LIVE':'REPORTER STALE / UNKNOWN'}</span> · ${esc(accountName())} · ${esc(tz)}`;
       $('[data-nx-target]').textContent=accountName();
       container.querySelectorAll('[data-nx-close]').forEach(b=>b.disabled=busy||!validTarget());
-      $('[data-nx-coverage]').textContent=data.coverage?.earliest?'Recorded ledger coverage '+data.coverage.earliest+' to '+data.coverage.latest+' · retained history may be incomplete.':'No recorded closed trade coverage for this account.';
+      $('[data-nx-coverage]').textContent=(account().source==='mt4_reporter'&&!account().reporter_ledger_at?'Waiting for trade ledger synchronization. ':!isLive()&&accountId?'Account snapshot is not live. ':'')+(data.coverage?.earliest?'Recorded ledger coverage '+data.coverage.earliest+' to '+data.coverage.latest+' · retained history may be incomplete.':'No recorded closed trade coverage for this account.');
     }
     function renderGrid(){
       const [a,b]=monthRange(),m=stats(monthRows()),max=Math.max(1,...Array.from({length:31},(_,i)=>Math.abs(stats(closedOn(dateKey(new Date(a.getFullYear(),a.getMonth(),i+1)))).net)));
