@@ -36,7 +36,8 @@ export function registerNexusV3Routes(app,{requireUser,loadEcosystemState,mt4Com
     if(synchronizeLedger)await synchronizeLedger(uid(req),id).catch(()=>null);
     const {state,account}=await owned(req,id),ledger=ledgerForAccount(state,uid(req),id,zone,readTradeArchive?await readTradeArchive(uid(req),id).catch(()=>null):null);
     let archive=[],archiveReady=true,hold=null;
-    try{archive=await readArchive(uid(req),id,period,zone);hold=await reconcile(await openPool(),uid(req),id,state);}catch{archiveReady=false;}
+    try{archive=await readArchive(uid(req),id,period,zone);}catch{archiveReady=false;}
+    try{hold=await reconcile(await openPool(),uid(req),id,state);}catch{}
     const retained=(state.accountTelemetry?.[id]||[]).map(p=>observedPoint(p)).filter(Boolean),latest=account.source==='mt4_reporter'&&!account.reporter_snapshot_at?null:observedPoint({...account,receivedAt:account.reporter_snapshot_at||account.last_sync_at},'current');
     // Recover actual recorded measurements even if product enrichment was previously skipped.
     let reporterPoints=[];
@@ -73,7 +74,7 @@ export function registerNexusV3Routes(app,{requireUser,loadEcosystemState,mt4Com
   }));
   app.get(P+'/candles',requireUser,route(async(req,res)=>{
     const id=String(req.query.account_id||''),zone=validateZone(req.query.time_zone||'UTC'),day=validateDay(String(req.query.day||'')),symbol=String(req.query.symbol||'');
-    const {state}=await owned(req,id),ledger=ledgerForAccount(state,uid(req),id,zone,readTradeArchive?await readTradeArchive(uid(req),id).catch(()=>null):null);
+    const {state}=await owned(req,id),ledger=ledgerForAccount(state,uid(req),id,zone,readTradeArchive?await readTradeArchive(uid(req),id,{from:new Date(Date.parse(day)-86400000).toISOString(),to:new Date(Date.parse(day)+2*86400000).toISOString(),limit:5000}).catch(()=>null):null);
     if(!ledger.closed.some(t=>t.calendar_date===day&&t.symbol===symbol))throw new CalendarError('No recorded trades for this symbol and day.',404);
     if(!/^[A-Za-z0-9._:/-]{1,40}$/.test(symbol))throw new CalendarError('Unsupported broker symbol.');
     const start=new Date(Date.parse(day)-86400000).toISOString(),end=new Date(Date.parse(day)+2*86400000).toISOString();

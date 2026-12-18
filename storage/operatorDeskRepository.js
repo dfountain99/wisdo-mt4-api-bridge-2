@@ -380,15 +380,21 @@ export class OperatorDeskRepository {
     };
   }
 
-  async getMt4State() {
+  async getMt4State({includeHistory=true,includeSnapshots=true}={}) {
     if (this.mt4Database?.enabled) {
       const [core, metadata] = await Promise.all([
-        this.mt4Database.exportState(),
+        this.mt4Database.exportState({includeHistory,includeSnapshots}),
         this.mt4Store.readHot(),
       ]);
       return mergeMt4CoreAndMetadata(core, metadata);
     }
     return normalizeMt4State(await this.mt4Store.readHot());
+  }
+
+  async getMt4MetadataState() {
+    if (!this.mt4Database?.enabled) return this.getMt4State();
+    // These namespaces are maintained separately from normalized trade snapshots.
+    return mt4MetadataState(await this.mt4Store.readHot());
   }
 
   async loadMt4State() {
@@ -535,7 +541,7 @@ export class OperatorDeskRepository {
   }
 
   async getAccessibleMt4Accounts(discordUserId) {
-    const state = await this.getMt4State();
+    const state = await this.getMt4State({includeHistory:false});
     const userId = String(discordUserId || '');
     const owned = Object.values(state.connectionsByAccountId || {})
       .filter((connection) => String(connection.discordUserId) === userId)
@@ -558,7 +564,7 @@ export class OperatorDeskRepository {
 
 
   async getDiscoverableMt4Accounts(discordUserId, options = {}) {
-    const state = await this.getMt4State();
+    const state = await this.getMt4State({includeHistory:false});
     const viewerId = String(discordUserId || '');
     const now = Date.now();
     const maxAgeMinutes = Number(options.maxAgeMinutes || 1440);
@@ -615,7 +621,7 @@ export class OperatorDeskRepository {
   }
 
   async getAccountAccessRequestsForUser(discordUserId) {
-    const state = await this.getMt4State();
+    const state = await this.getMt4MetadataState();
     const userId = String(discordUserId || '');
     return Object.values(state.accountAccessRequestsById || {})
       .filter((request) => String(request.requesterUserId) === userId || String(request.ownerUserId) === userId)
@@ -802,7 +808,7 @@ export class OperatorDeskRepository {
   }
 
   async getBrokerLinkRequestsForUser(discordUserId) {
-    const state = await this.getMt4State();
+    const state = await this.getMt4MetadataState();
     const userId = String(discordUserId || '');
     return Object.values(state.brokerLinkRequestsById || {})
       .filter((request) => String(request.userId) === userId)
@@ -910,7 +916,7 @@ export class OperatorDeskRepository {
   }
 
   async getTradeLinksForUser(discordUserId) {
-    const state = await this.getMt4State();
+    const state = await this.getMt4MetadataState();
     const userId = String(discordUserId || '');
     return Object.values(state.tradeLinksById || {})
       .filter((link) => String(link.userId || link.discordUserId) === userId)
@@ -954,7 +960,7 @@ export class OperatorDeskRepository {
   }
 
   async getAllCopyLinks() {
-    const state = await this.getMt4State();
+    const state = await this.getMt4MetadataState();
     return Object.values(state.copyLinksById || {})
       .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0));
   }
@@ -975,7 +981,7 @@ export class OperatorDeskRepository {
       const owned = await this.mt4Database.getConnection(discordUserId, accountId);
       if (owned) return owned;
     }
-    const state = await this.getMt4State();
+    const state = await this.getMt4State({includeHistory:false});
     const userId = String(discordUserId || '');
     const record = state.connectionsByAccountId?.[accountId] || null;
     if (!record) return null;
@@ -1082,7 +1088,7 @@ export class OperatorDeskRepository {
   }
 
   async getAccountSharesForUser(discordUserId) {
-    const state = await this.getMt4State();
+    const state = await this.getMt4MetadataState();
     const userId = String(discordUserId || '');
     return Object.values(state.accountSharesById || {}).filter((share) =>
       (String(share.ownerUserId) === userId || String(share.targetUserId) === userId) && String(share.status || 'active') === 'active'
@@ -1142,21 +1148,27 @@ export class OperatorDeskRepository {
   }
 
   async getCopyRoutesForUser(discordUserId) {
-    const state = await this.getMt4State();
+    const state = await this.getMt4MetadataState();
     const userId = String(discordUserId || '');
     return Object.values(state.copyRoutesById || {}).filter((route) => String(route.ownerUserId) === userId);
   }
 
   async getActiveCopyRoutesForLeader(leaderAccountId) {
-    const state = await this.getMt4State();
+    const state = await this.getMt4MetadataState();
     return Object.values(state.copyRoutesById || {}).filter((route) =>
       String(route.leaderAccountId) === String(leaderAccountId) && String(route.status || 'active') === 'active'
     );
   }
 
   async getMt4ConnectionForCopyRoute(route = {}) {
-    const state = await this.getMt4State();
     const accountId = String(route.followerAccountId || '');
+    if (!accountId) return null;
+    // Resolve the one follower, then apply the existing owner authorization below.
+    let state;
+    if (this.mt4Database?.enabled) {
+      const context=await this.mt4Database.getSnapshotContext(accountId,String(route.ownerUserId||''));
+      state={connectionsByAccountId:{[accountId]:context.connection},accountSettingsByAccountId:{[accountId]:context.settings},latestSnapshotsByAccountId:{[accountId]:context.latestSnapshot},activeAccountByUserId:{[String(route.ownerUserId||'')]:context.activeAccountId}};
+    } else state=await this.getMt4State();
     const record = state.connectionsByAccountId?.[accountId] || null;
     if (!record) return null;
     const authorized = new Set([
@@ -1164,7 +1176,7 @@ export class OperatorDeskRepository {
       ...(Array.isArray(route.authorizedOwnerUserIds) ? route.authorizedOwnerUserIds : []),
     ].map((value) => String(value || '')).filter(Boolean));
     const liveOwner = String(record.discordUserId || record.ownerUserId || '');
-    if (authorized.size && !authorized.has(liveOwner)) return null;
+    if (!authorized.size || !authorized.has(liveOwner)) return null;
     return this.hydrateMt4Account(state, record, String(route.ownerUserId || liveOwner), { shared: false });
   }
 

@@ -1,5 +1,5 @@
 import { getSharedPostgresPool } from './persistenceAdapter.js';
-import { ensureTradeArchive, reporterArchiveRows, archiveFingerprint, writeArchiveRows, observedSample, writeObservedSample } from './mt4TradeArchive.js';
+import { ensureTradeArchive, reporterArchiveRows, archiveFingerprint, writeArchiveRows, observedSample, writeObservedSample, recoverRetainedSnapshotRecords } from './mt4TradeArchive.js';
 
 function asBool(value, fallback = false) {
   if (value === undefined || value === null || value === '') return fallback;
@@ -26,6 +26,7 @@ export class PostgresMt4Store {
     this.ready = null;
     this.archiveFingerprints = new Map();
     this.sampleBuckets = new Map();
+    this.recoveredAccounts = new Set();
     this.pruneFlight = null;
     this.lastPruneAt = 0;
     this.historyPerAccount = intEnv('WISDO_MT4_HISTORY_ACCOUNT_LIMIT', 40, 5, 500);
@@ -177,14 +178,16 @@ export class PostgresMt4Store {
       const lock = await client.query("select pg_try_advisory_lock(hashtext('wisdo_mt4_snapshot_history_global_prune')) as locked");
       locked = Boolean(lock.rows?.[0]?.locked);
       if (!locked) return false;
-      await client.query(`
-        delete from wisdo_mt4_snapshot_history
-        where id in (
-          select id from wisdo_mt4_snapshot_history
-          order by received_at desc, id desc
-          offset $1
-        )
-      `, [this.historyGlobal]);
+      await client.query('begin');
+      try {
+        const candidates=await client.query(`
+          select id,account_id,discord_user_id,record from wisdo_mt4_snapshot_history
+          order by received_at desc,id desc offset $1 limit 50
+        `,[this.historyGlobal]);
+        await recoverRetainedSnapshotRecords(client,candidates.rows||[]);
+        if(candidates.rows?.length)await client.query('delete from wisdo_mt4_snapshot_history where id=any($1::bigint[])',[candidates.rows.map(row=>row.id)]);
+        await client.query('commit');
+      }catch(error){await client.query('rollback').catch(()=>{});throw error;}
       return true;
     } finally {
       if (locked) {
@@ -220,6 +223,11 @@ export class PostgresMt4Store {
         // still persist in parallel without competing over a global transaction.
         await client.query('select pg_advisory_xact_lock(hashtext($1))', [`wisdo_mt4_snapshot:${accountId}`]);
 
+        if(!this.recoveredAccounts.has(archiveKey)){
+          const prior=await client.query('select account_id,discord_user_id,latest_snapshot as record from wisdo_mt4_accounts where account_id=$1 and discord_user_id=$2 and latest_snapshot is not null',[accountId,owner]);
+          const retained=await client.query('select account_id,discord_user_id,record from wisdo_mt4_snapshot_history where account_id=$1 and discord_user_id=$2 order by received_at asc,id asc limit $3',[accountId,owner,this.historyPerAccount]);
+          await recoverRetainedSnapshotRecords(client,[...(retained.rows||[]),...(prior.rows||[])]);
+        }
         const pairing = obj(pairingRecord);
         const pairingCode = String(
           pairing.pairingCode
@@ -243,7 +251,7 @@ export class PostgresMt4Store {
             expired_at=excluded.expired_at, updated_at=now()
         `, [pairingCode, pairing.discordUserId, pairing.channelId || null, pairing.status || 'connected', pairing.accountId || connectionRecord.accountId, pairing.accountNumber || connectionRecord.accountNumber, pairing.brokerServer || connectionRecord.brokerServer || '', JSON.stringify(pairing), pairing.createdAt || null, pairing.expiresAt || null, pairing.connectedAt || null, pairing.expiredAt || null]);
 
-        await client.query(`
+        const accountWrite=await client.query(`
           insert into wisdo_mt4_accounts(account_id, discord_user_id, account_number, broker_server, status, connection, settings, latest_snapshot, connected_at, last_sync_at, updated_at)
           values($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb,$9::timestamptz,$10::timestamptz,now())
           on conflict(account_id) do update set
@@ -251,9 +259,10 @@ export class PostgresMt4Store {
             status=excluded.status, connection=excluded.connection, settings=excluded.settings,
             latest_snapshot=excluded.latest_snapshot, connected_at=coalesce(wisdo_mt4_accounts.connected_at, excluded.connected_at),
             last_sync_at=excluded.last_sync_at, updated_at=now()
+          where wisdo_mt4_accounts.last_sync_at is null or excluded.last_sync_at>=wisdo_mt4_accounts.last_sync_at
         `, [connectionRecord.accountId, connectionRecord.discordUserId, String(connectionRecord.accountNumber), connectionRecord.brokerServer || '', connectionRecord.status || 'connected', JSON.stringify(connectionRecord), JSON.stringify(obj(settings)), JSON.stringify(latestSnapshotRecord), connectionRecord.connectedAt || receivedAt, connectionRecord.lastSyncAt || receivedAt]);
 
-        if (tracking) {
+        if (tracking && accountWrite.rowCount!==0) {
           await client.query(`
             insert into wisdo_mt4_signal_tracking(account_id, tracking, updated_at)
             values($1,$2::jsonb,now())
@@ -270,10 +279,13 @@ export class PostgresMt4Store {
 
         if (appendHistory && historyRecord) {
           await client.query('insert into wisdo_mt4_snapshot_history(account_id, discord_user_id, received_at, record) values($1,$2,$3::timestamptz,$4::jsonb)', [connectionRecord.accountId, connectionRecord.discordUserId, historyRecord.receivedAt || receivedAt, JSON.stringify(historyRecord)]);
-          await client.query(`delete from wisdo_mt4_snapshot_history where account_id=$1 and id not in (select id from wisdo_mt4_snapshot_history where account_id=$1 order by received_at desc,id desc limit $2)`, [connectionRecord.accountId, this.historyPerAccount]);
+          const evicted=await client.query('select id,account_id,discord_user_id,record from wisdo_mt4_snapshot_history where account_id=$1 order by received_at desc,id desc offset $2 limit 20',[accountId,this.historyPerAccount]);
+          await recoverRetainedSnapshotRecords(client,evicted.rows||[]);
+          if(evicted.rows?.length)await client.query('delete from wisdo_mt4_snapshot_history where id=any($1::bigint[])',[evicted.rows.map(row=>row.id)]);
         }
 
         await client.query('commit');
+        this.recoveredAccounts.add(archiveKey);if(this.recoveredAccounts.size>2000)this.recoveredAccounts.delete(this.recoveredAccounts.values().next().value);
         if(fingerprint){this.archiveFingerprints.set(archiveKey,fingerprint);if(this.archiveFingerprints.size>2000)this.archiveFingerprints.delete(this.archiveFingerprints.keys().next().value);}
         if(sample){this.sampleBuckets.set(archiveKey,sample[2]);if(this.sampleBuckets.size>2000)this.sampleBuckets.delete(this.sampleBuckets.keys().next().value);}
         client.release();
