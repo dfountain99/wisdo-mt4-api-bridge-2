@@ -1,3 +1,5 @@
+import { ensureSignalNexus, persistSignalNexusSnapshot } from './signalNexusStore.js';
+import { snapshotMark } from './signalNexusService.js';
 import { getSharedPostgresPool } from './persistenceAdapter.js';
 import { ensureTradeArchive, reporterArchiveRows, archiveFingerprint, writeArchiveRows, observedSample, writeObservedSample, recoverRetainedSnapshotRecords } from './mt4TradeArchive.js';
 
@@ -25,6 +27,7 @@ export class PostgresMt4Store {
     this.ssl = asBool(ssl, true);
     this.ready = null;
     this.archiveFingerprints = new Map();
+    this.signalNexusMarks = new Map();
     this.sampleBuckets = new Map();
     this.recoveredAccounts = new Set();
     this.pruneFlight = null;
@@ -107,6 +110,7 @@ export class PostgresMt4Store {
       create index if not exists wisdo_mt4_history_user_idx on wisdo_mt4_snapshot_history(discord_user_id, received_at desc, id desc);
     `);
     await ensureTradeArchive(pool);
+    if(process.env.WISDO_SIGNAL_NEXUS_ENABLED!=='false')await ensureSignalNexus(pool).catch(()=>undefined);
     await this.importLegacyIfEmpty(pool);
     return true;
   }
@@ -214,6 +218,7 @@ export class PostgresMt4Store {
     const archiveRows=reporterArchiveRows(connectionRecord,latestSnapshotRecord);
     const fingerprint=archiveRows.length?archiveFingerprint(archiveRows):null;
     const sample=observedSample(connectionRecord,latestSnapshotRecord);
+    const nexusMark=process.env.WISDO_SIGNAL_NEXUS_ENABLED!=='false'?snapshotMark(latestSnapshotRecord):null;
 
     for (let attempt = 0; attempt <= this.deadlockRetries; attempt += 1) {
       const client = await pool.connect();
@@ -277,6 +282,20 @@ export class PostgresMt4Store {
           await writeArchiveRows(client,owner,accountId,archiveRows);
         if (sample && this.sampleBuckets.get(archiveKey)!==sample[2]) await writeObservedSample(client,sample);
 
+        let nexusWritten=false;
+        if(nexusMark&&accountWrite.rowCount!==0&&this.signalNexusMarks.get(archiveKey)!==nexusMark&&!(pool.waitingCount>0)){
+          // Optional telemetry must not compromise the durable Reporter snapshot/closed archive.
+          await client.query('SAVEPOINT signal_nexus');
+          try {
+            await client.query("SET LOCAL statement_timeout = '350ms'");
+            await persistSignalNexusSnapshot(client,connectionRecord,latestSnapshotRecord);
+            await client.query('SET LOCAL statement_timeout TO DEFAULT');
+            await client.query('RELEASE SAVEPOINT signal_nexus');nexusWritten=true;
+          } catch(error) {
+            await client.query('ROLLBACK TO SAVEPOINT signal_nexus');
+            await client.query('RELEASE SAVEPOINT signal_nexus');
+          }
+        }
         if (appendHistory && historyRecord) {
           await client.query('insert into wisdo_mt4_snapshot_history(account_id, discord_user_id, received_at, record) values($1,$2,$3::timestamptz,$4::jsonb)', [connectionRecord.accountId, connectionRecord.discordUserId, historyRecord.receivedAt || receivedAt, JSON.stringify(historyRecord)]);
           const evicted=await client.query('select id,account_id,discord_user_id,record from wisdo_mt4_snapshot_history where account_id=$1 order by received_at desc,id desc offset $2 limit 20',[accountId,this.historyPerAccount]);
@@ -285,6 +304,7 @@ export class PostgresMt4Store {
         }
 
         await client.query('commit');
+        if(nexusWritten){this.signalNexusMarks.set(archiveKey,nexusMark);if(this.signalNexusMarks.size>2000)this.signalNexusMarks.delete(this.signalNexusMarks.keys().next().value);}
         this.recoveredAccounts.add(archiveKey);if(this.recoveredAccounts.size>2000)this.recoveredAccounts.delete(this.recoveredAccounts.values().next().value);
         if(fingerprint){this.archiveFingerprints.set(archiveKey,fingerprint);if(this.archiveFingerprints.size>2000)this.archiveFingerprints.delete(this.archiveFingerprints.keys().next().value);}
         if(sample){this.sampleBuckets.set(archiveKey,sample[2]);if(this.sampleBuckets.size>2000)this.sampleBuckets.delete(this.sampleBuckets.keys().next().value);}

@@ -133,6 +133,7 @@ function normalizeTrade(trade, closed = false) {
     commission: toNumber(trade.commission),
     magicNumber: toInteger(trade.magicNumber),
     comment: String(trade.comment || '').trim(),
+    pointSize: toNumber(trade.pointSize), pipSize: toNumber(trade.pipSize), campaignId: String(trade.campaignId||'').slice(0,100),
     openTime: toIsoStringOrNull(trade.openTime),
     closeTime: closed ? toIsoStringOrNull(trade.closeTime) : null,
   };
@@ -257,6 +258,7 @@ export class Mt4SyncService {
       closeTime: trade.closeTime,
       magicNumber: trade.magicNumber,
       comment: trade.comment,
+      pointSize:trade.pointSize,pipSize:trade.pipSize,campaignId:trade.campaignId,
     });
     const maxTrades = Math.max(50, Math.min(1000, Number(process.env.WISDO_POST_SNAPSHOT_MAX_TRADES || 300)));
     return {
@@ -1338,6 +1340,7 @@ export class Mt4SyncService {
 
     this.enqueuePostSnapshotWork({ connectionRecord, latestSnapshotRecord, signalSummary });
     this.enqueueTradeSignalWork({ connectionRecord, latestSnapshotRecord });
+    this.tradeSignalService?.discordSignalGridService?.scheduleNexusRefresh?.();
 
     logger.info('MT4 snapshot received', {
       discordUserId: pairingRecord.discordUserId,

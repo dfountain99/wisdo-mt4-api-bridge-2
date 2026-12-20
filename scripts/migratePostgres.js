@@ -494,5 +494,6 @@ try {
   await pool.query(await readFile(new URL('../migrations/2026-12-17-wisdo-calendar-nexus.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('../migrations/2026-12-17-wisdo-nexus-v3.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('../migrations/2026-12-17-wisdo-trade-archive.sql', import.meta.url), 'utf8'));
+  await pool.query(await readFile(new URL('../migrations/2026-12-19-wisdo-signal-nexus.sql', import.meta.url), 'utf8'));
 console.log('WISDO PostgreSQL v3.4 Voice Bot Authority migration complete.');
 } finally { await pool.end(); }

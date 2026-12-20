@@ -1,3 +1,4 @@
+import { deleteSignalNexusRecords } from './signalNexusStore.js';
 import crypto from 'node:crypto';
 import { getSharedPostgresPool } from './persistenceAdapter.js';
 
@@ -44,7 +45,7 @@ function rawClosedRow(user,account,t){
   if(!ticket||ticket.length>64||!closed||!symbol||!['buy','sell'].includes(side))return null;
   const profit=number(t.profit),swap=number(t.swap),commission=number(t.commission);
   return {id:idFor(account,ticket),user_id:user,account_id:account,external_ticket:ticket,status:'closed',
-    symbol,side,lot_size:number(t.lots),open_price:number(t.openPrice),close_price:number(t.closePrice),stop_loss:number(t.stopLoss),take_profit:number(t.takeProfit),commission,swap,
+    symbol,side,lot_size:number(t.lots),open_price:number(t.openPrice),close_price:number(t.closePrice),stop_loss:number(t.stopLoss),take_profit:number(t.takeProfit),point_size:number(t.pointSize),pip_size:number(t.pipSize),commission,swap,
     pnl:profit===null?null:profit+(swap??0)+(commission??0),opened_at:opened,closed_at:closed,magic_number:number(t.magicNumber),comment:String(t.comment||'').slice(0,255),source:'mt4_reporter_archive'};
 }
 export function reporterArchiveRows(connection,latest){
@@ -175,5 +176,6 @@ export function mergeArchivedTrades(hot,archived,user,accounts){
 }
 export async function deleteArchivedTradeRecords(user,account=null){
   const pool=await archivePool();if(!pool)return;
+  await deleteSignalNexusRecords(pool,user,account);
   await pool.query('DELETE FROM wisdo_mt4_closed_trade_archive WHERE owner_user_id=$1'+(account===null?'':' AND account_id=$2'),account===null?[String(user)]:[String(user),String(account)]);
 }
