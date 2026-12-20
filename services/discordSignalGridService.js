@@ -95,7 +95,7 @@ export class DiscordSignalGridService {
       for(const r of shared){
         const age=Date.now()-Date.parse(r.observedAt);
         const label=r.status==='closed'?'Closed '+(r.closedAt?discordTs(r.closedAt,'R'):'') : age>120000?'STALE':r.status==='pending_history'?'Awaiting broker history':'LIVE';
-        lines.push(`**${r.symbol} ${r.side}** · ${label} · ${r.openCount} open / ${r.closedCount} closed${r.openedAt?' · started '+discordTs(r.openedAt):''}`);
+        lines.push(`**${r.symbol} ${r.side}** · ${label} · ${r.openCount} open / ${r.closedCount} closed${r.openedAt?' · started '+discordTs(r.openedAt):''}${r.closedPips!==null?' · '+Number(r.closedPips).toFixed(1)+' weighted closed pips':''}`);
       }
       lines.push('');
     }

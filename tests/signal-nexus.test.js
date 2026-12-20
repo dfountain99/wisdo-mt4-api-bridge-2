@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {reduceSignalNexus,gauges,pipMovement,snapshotMark} from '../services/signalNexusService.js';
-import {cleanPreferences,persistSignalNexusSnapshot,sharedNexusCampaigns} from '../services/signalNexusStore.js';
+import {cleanPreferences,persistSignalNexusSnapshot,sharedNexusCampaigns,withArchivedCloseEvidence} from '../services/signalNexusStore.js';
 import {registerSignalNexusRoutes} from '../server/signalNexusRoutes.js';
 const c={discordUserId:'owner',accountId:'acct'};
 const start='2026-12-19T12:00:00Z',at='2026-12-19T12:03:00Z';
@@ -57,4 +57,12 @@ test('routes strictly deny another owner before reading telemetry',async()=>{
  const res={set(){},status(n){this.code=n;return this;},json(body){this.body=body;}};
  await routes['/api/v3/signal-nexus/overview'][1]({method:'GET',wisdoUser:{id:'owner'},query:{accountId:'acct'}},res);
  assert.equal(res.code,404);
+});
+
+test('a confirmed archive exit repairs missed or pending lifecycle observations',async()=>{
+ const prev=first().entities,latest=snapshot([],[],{},'2026-12-19T12:05:00Z');
+ const archive={external_ticket:'1',symbol:'XAUUSD',side:'buy',lot_size:.5,open_price:2000,close_price:2004,opened_at:start,closed_at:'2026-12-19T12:04:00Z',pnl:197,swap:-1,commission:-2};
+ const evidence=await withArchivedCloseEvidence({query:async(sql,args)=>{assert.deepEqual(args,['owner','acct',['1']]);return {rows:[{record:archive}]};}},'owner','acct',latest,prev);
+ const result=reduceSignalNexus(c,evidence,prev);
+ assert.equal(result.entities.find(r=>r.kind==='ticket').pnl,197);assert.equal(result.entities.find(r=>r.kind==='campaign').status,'closed');
 });
