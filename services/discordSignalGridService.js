@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { nexusDiscordChannel, sharedNexusCampaigns } from './signalNexusStore.js';
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -86,6 +88,17 @@ export class DiscordSignalGridService {
   async renderGridPayload(channelId = '') {
     const grid = await this.signalGridService.getDiscordGrid(channelId);
     const lines = [];
+    let shared=[];
+    try { shared=await sharedNexusCampaigns(channelId); } catch(error) { this.logger?.warn?.('Signal Nexus Discord summary unavailable',{message:error.message}); }
+    if(shared.length){
+      lines.push('**REPORTER CAMPAIGNS · OPT-IN**');
+      for(const r of shared){
+        const age=Date.now()-Date.parse(r.observedAt);
+        const label=r.status==='closed'?'Closed '+(r.closedAt?discordTs(r.closedAt,'R'):'') : age>120000?'STALE':r.status==='pending_history'?'Awaiting broker history':'LIVE';
+        lines.push(`**${r.symbol} ${r.side}** · ${label} · ${r.openCount} open / ${r.closedCount} closed${r.openedAt?' · started '+discordTs(r.openedAt):''}`);
+      }
+      lines.push('');
+    }
     for (const section of grid.sections.slice(0, 6)) {
       lines.push(`**${section.name}**`);
       for (const cell of section.rows.slice(0, 8)) {
@@ -150,7 +163,7 @@ export class DiscordSignalGridService {
     return {
       embeds: [embed],
       components: rows.slice(0, 5),
-      renderHash: grid.renderHash,
+      renderHash: shared.length?createHash('sha256').update(JSON.stringify([grid.renderHash,shared.map(r=>({...r,observedAt:Date.now()-Date.parse(r.observedAt)>120000?'stale':'fresh'}))])).digest('hex'):grid.renderHash,
       grid,
     };
   }
@@ -173,6 +186,13 @@ export class DiscordSignalGridService {
       status: 'active',
     });
     return { ok: true, edited: true, messageId: message.id, renderHash: payload.renderHash };
+  }
+
+  scheduleNexusRefresh() {
+    const channel=nexusDiscordChannel();
+    if(!channel||Date.now()-Number(this.lastNexusRefresh||0)<60000)return;
+    this.lastNexusRefresh=Date.now();
+    if(!this.refreshTimers.has(channel))this.scheduleGridRefresh(channel);
   }
 
   scheduleGridRefresh(channelId = '') {

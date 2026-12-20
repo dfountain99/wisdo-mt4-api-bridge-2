@@ -1,3 +1,4 @@
+import { registerSignalNexusRoutes } from './signalNexusRoutes.js';
 import { fileURLToPath } from 'node:url';
 import { registerCalendarNexusRoutes } from './calendarNexusRoutes.js';
 import { registerNexusV3Routes } from './nexusV3Routes.js';
@@ -1326,6 +1327,7 @@ function inTradingHours(rule,when=new Date()){ if(!rule.trading_hours_start||!ru
 function analyzeTrades(trades=[]){ const closed=trades.filter(t=>t.status==='closed'); const wins=closed.filter(t=>num(t.pnl)>0); const pnl=closed.reduce((s,t)=>s+num(t.pnl),0); const invested=closed.reduce((s,t)=>s+Math.abs(num(t.open_price)*num(t.lot_size)),0); let equity=0,max=0,maxDd=0; const series=[]; for(const t of [...closed].sort((a,b)=>new Date(a.closed_at||a.opened_at)-new Date(b.closed_at||b.opened_at))){equity+=num(t.pnl);max=Math.max(max,equity);const denominator=Math.max(1,Math.abs(max));maxDd=Math.max(maxDd,((max-equity)/denominator)*100);series.push({date:t.closed_at||t.opened_at,value:equity});} return {roi:invested>0?pnl/invested*100:0,winRate:closed.length?wins.length/closed.length*100:0,maxDrawdown:maxDd,tradeCount:closed.length,pnl,series}; }
 
 export function registerMajorUpgradeRoutes(app,{config,loadEcosystemState,saveEcosystemState,mt4SyncService,mt4CommandService,copyTradingService,notificationDeliveryService,logger}){
+  registerSignalNexusRoutes(app,{requireUser,repository:mt4SyncService?.repository,logger,readArchive:(user,account,opts)=>readArchiveWithinBudget(user,[account],opts)});
   registerCalendarNexusRoutes(app,{
     config,requireUser,loadEcosystemState,logger,
     readTradeArchive:(userId,accountId,opts)=>readArchiveWithinBudget(userId,[accountId],opts),
