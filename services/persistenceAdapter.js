@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 function parseBoolean(value, fallback = false) {
   if (value === undefined || value === null || value === '') return fallback;
   if (typeof value === 'boolean') return value;
@@ -144,6 +146,7 @@ function getNamespaceRuntime(databaseUrl, ssl, namespace) {
       deletedSections: new Set(),
       flushTimer: null,
       flushPromise: null,
+      flushRetryAt: 0,
       lastPersistedAt: null,
       lastErrorAt: null,
       lastError: '',
@@ -209,7 +212,7 @@ async function createPool(entry) {
   const pool = new pg.Pool({
     connectionString: entry.databaseUrl,
     ssl: entry.ssl ? { rejectUnauthorized: false } : false,
-    max: integerEnv('DB_POOL_MAX', 4, 1, 20),
+    max: integerEnv('DB_POOL_MAX', 2, 1, 20),
     min: integerEnv('DB_POOL_MIN', 0, 0, 4),
     idleTimeoutMillis: integerEnv('DB_IDLE_TIMEOUT_MS', 30000, 1000, 300000),
     connectionTimeoutMillis: integerEnv('DB_CONNECT_TIMEOUT_MS', 5000, 500, 30000),
@@ -219,6 +222,11 @@ async function createPool(entry) {
     allowExitOnIdle: false,
   });
   attachPostgresPoolErrorHandlers(pool, (error) => markPoolError(entry, error));
+  // A successful pool lookup alone does not prove a database connection works.
+  // Close the recovery circuit only after a healthy client has completed work.
+  pool.on('release', (error, client) => {
+    if (!error && client?._queryable !== false && !client?._ending) markPoolOk(entry);
+  });
   try {
     await withTimeout(pool.query(`
     create table if not exists wisdo_state_sections (
@@ -262,19 +270,39 @@ async function getSharedPool(databaseUrl, ssl) {
       })
       .finally(() => { entry.ready = null; });
   }
-  try {
-    const pool = entry.pool || await entry.ready;
-    markPoolOk(entry);
-    return pool;
-  } catch (error) {
-    markPoolError(entry, error);
-    throw error;
-  }
+  return entry.pool || await entry.ready;
 }
 
 export async function getSharedPostgresPool({ databaseUrl = process.env.DATABASE_URL || '', ssl = false } = {}) {
   if (!databaseUrl) return null;
   return getSharedPool(databaseUrl, parseBoolean(ssl, false));
+}
+
+// Promise-based pool facade for services constructed before PostgreSQL is ready.
+// Resolve the shared pool per operation so recovery/circuit checks are not bypassed.
+// Never retry writes: a lost response does not establish whether a write committed.
+export function createSharedPostgresExecutor(config = {}, resolve = getSharedPostgresPool) {
+  const persistence = config.persistence || {};
+  const options = {
+    databaseUrl: persistence.databaseUrl || config.databaseUrl || process.env.DATABASE_URL || '',
+    ssl: parseBoolean(persistence.dbSsl ?? config.dbSsl ?? process.env.WISDO_DB_SSL, false),
+  };
+  async function pool() {
+    const instance = await resolve(options);
+    if (!instance) throw Object.assign(new Error('PostgreSQL is not configured.'), {
+      code: 'WISDO_DB_UNAVAILABLE', statusCode: 503,
+    });
+    if (instance.waitingCount >= integerEnv('WISDO_DB_EXECUTOR_QUEUE_LIMIT', 24, 1, 100)) {
+      throw Object.assign(new Error('PostgreSQL is busy. Retry later.'), {
+        code: 'WISDO_DB_BUSY', statusCode: 503,
+      });
+    }
+    return instance;
+  }
+  return {
+    async query(...args) { return (await pool()).query(...args); },
+    async connect() { return (await pool()).connect(); },
+  };
 }
 
 export function getDatabaseRuntimeHealth() {
@@ -418,12 +446,16 @@ export class PostgresKeyValuePersistenceAdapter {
 
   async refreshFromDatabase() {
     if (this.runtime.pendingLoad) return this.runtime.pendingLoad;
+    if (this.runtime.state && (this.runtime.flushPromise || this.runtime.dirtySnapshot || this.runtime.dirtySections?.size || this.runtime.deletedSections?.size)) {
+      return this.runtime.state;
+    }
+    const startingRevision = this.runtime.revision;
     this.runtime.pendingLoad = (async () => {
       const pool = await this.getPool();
       await this.importLegacyIfNeeded(pool);
       const state = this.rowsToState(await this.loadRows(pool));
       // Never replace newer hot state with an older database snapshot while a flush is pending.
-      if (this.runtime.dirtySnapshot || this.runtime.dirtySections?.size || this.runtime.deletedSections?.size) {
+      if (this.runtime.flushPromise || this.runtime.dirtySnapshot || this.runtime.dirtySections?.size || this.runtime.deletedSections?.size || this.runtime.revision !== startingRevision) {
         return this.runtime.state || state;
       }
       return this.setCache(state, 'postgres', { cloneState: false });
@@ -461,14 +493,15 @@ export class PostgresKeyValuePersistenceAdapter {
     const changed = [];
     for (const [section, value] of Object.entries(nextState || {})) {
       if (stableJson(currentState?.[section]) === stableJson(value)) continue;
-      await client.query(
+      const result = await client.query(
         `insert into wisdo_state_sections(namespace, section, state, revision, updated_at)
          values($1,$2,$3::jsonb,1,now())
          on conflict(namespace,section) do update
-         set state=excluded.state, revision=wisdo_state_sections.revision+1, updated_at=now()`,
+         set state=excluded.state, revision=wisdo_state_sections.revision+1, updated_at=now()
+         where wisdo_state_sections.state is distinct from excluded.state`,
         [this.namespace, section, JSON.stringify(value)],
       );
-      changed.push(section);
+      if (result.rowCount !== 0) changed.push(section);
     }
     return changed;
   }
@@ -477,7 +510,7 @@ export class PostgresKeyValuePersistenceAdapter {
     const runtime = this.runtime;
     runtime.dirtySections ||= new Map();
     runtime.deletedSections ||= new Set();
-    const keys = touchedSections && touchedSections.size
+    const keys = touchedSections !== null
       ? new Set(touchedSections)
       : new Set([...Object.keys(previousState || {}), ...Object.keys(nextState || {})]);
     for (const section of keys) {
@@ -509,14 +542,15 @@ export class PostgresKeyValuePersistenceAdapter {
         // Serialize one section at a time. Never construct or deserialize the complete
         // ecosystem object during an MT4 heartbeat.
         const json = JSON.stringify(value ?? null);
-        await client.query(
+        const result = await client.query(
           `insert into wisdo_state_sections(namespace, section, state, revision, updated_at)
            values($1,$2,$3::jsonb,1,now())
            on conflict(namespace,section) do update
-           set state=excluded.state, revision=wisdo_state_sections.revision+1, updated_at=now()`,
+           set state=excluded.state, revision=wisdo_state_sections.revision+1, updated_at=now()
+           where wisdo_state_sections.state is distinct from excluded.state`,
           [this.namespace, section, json],
         );
-        changed.push(section);
+        if (result.rowCount !== 0) changed.push(section);
       }
       if (deleted.length) {
         await client.query('delete from wisdo_state_sections where namespace = $1 and section = any($2::text[])', [this.namespace, deleted]);
@@ -567,7 +601,7 @@ export class PostgresKeyValuePersistenceAdapter {
     this.runtime.flushTimer = setTimeout(() => {
       this.runtime.flushTimer = null;
       this.flushBufferedWrites().catch(() => undefined);
-    }, delay);
+    }, Math.max(delay, (this.runtime.flushRetryAt || 0) - Date.now()));
     this.runtime.flushTimer.unref?.();
   }
 
@@ -605,6 +639,7 @@ export class PostgresKeyValuePersistenceAdapter {
     this.runtime.flushPromise = (async () => {
       try {
         await this.persistDirtySections(pendingEntries, pendingDeletes);
+        this.runtime.flushRetryAt = 0;
         return this.runtime.state || Object.fromEntries(pendingEntries);
       } catch (error) {
         // Preserve newer section values. Restore only sections that were not replaced
@@ -617,7 +652,7 @@ export class PostgresKeyValuePersistenceAdapter {
         for (const section of pendingDeletes) {
           if (!this.runtime.dirtySections.has(section)) this.runtime.deletedSections.add(section);
         }
-        this.scheduleFlush(this.retryMs);
+        this.runtime.flushRetryAt = Date.now() + this.retryMs;
         if (strict) throw error;
         return this.runtime.state || Object.fromEntries(pendingEntries);
       }
@@ -665,6 +700,11 @@ export class PostgresKeyValuePersistenceAdapter {
       for (const key of new Set([...Object.keys(base || {}), ...Object.keys(next || {})])) {
         if (next?.[key] !== base?.[key]) touched.add(key);
       }
+      for (const key of touched) {
+        if (Object.prototype.hasOwnProperty.call(base, key) === Object.prototype.hasOwnProperty.call(next, key)
+          && isDeepStrictEqual(base[key], next[key])) touched.delete(key);
+      }
+      if (!touched.size) return cloneResult ? clone(next) : next;
       this.setCache(next, this.runtime.source === 'postgres' ? 'hot-cache' : this.runtime.source, { cloneState: false });
       this.markDirtySections(base, next, touched);
       this.scheduleFlush();
