@@ -1,8 +1,6 @@
 import crypto from 'node:crypto';
-import pg from 'pg';
+import { createSharedPostgresExecutor } from './persistenceAdapter.js';
 import { WisdoSafetyService } from './wisdoSafetyService.js';
-
-const { Pool } = pg;
 
 function clean(value, max = 500) {
   return String(value ?? '').trim().slice(0, max);
@@ -28,16 +26,9 @@ export class WisdoCommandBusService {
   constructor({ config = {}, logger = console, mt4CommandService = null } = {}) {
     this.logger = logger;
     this.mt4CommandService = mt4CommandService;
-    this.pool = new Pool({
-      connectionString: process.env.DATABASE_URL,
-      ssl: String(process.env.WISDO_DB_SSL || 'true').toLowerCase() === 'true'
-        ? { rejectUnauthorized: false }
-        : false,
-      max: Math.max(1, Number(process.env.DB_POOL_MAX || 2)),
-      statement_timeout: Math.max(1000, Number(process.env.WISDO_DB_STATEMENT_TIMEOUT_MS || 4000)),
-      query_timeout: Math.max(1000, Number(process.env.WISDO_DB_QUERY_TIMEOUT_MS || 5000)),
-      application_name: 'wisdo-command-bus',
-    });
+    // Commands, Voice and Reporter share the protected, bounded PostgreSQL pool.
+    // A database socket disconnect must fail only the request, never the process.
+    this.pool = createSharedPostgresExecutor(config);
     this.commandLeaseSeconds = Math.max(5, Number(process.env.WISDO_COMMAND_LEASE_SECONDS || 30));
     this.maxAttempts = Math.max(1, Number(process.env.WISDO_COMMAND_MAX_ATTEMPTS || 5));
     this.safetyService = new WisdoSafetyService();
@@ -46,21 +37,27 @@ export class WisdoCommandBusService {
   async authenticateDevice(deviceId, token, expectedType = null) {
     const id = clean(deviceId, 200);
     if (!id || !token) return null;
+    // Authenticate against PostgreSQL on every call (no credential cache).
+    // Polling can be several requests per second. Only advance last_seen_at
+    // every 15s, safely inside the existing 90s device-online window.
     const result = await this.pool.query(
-      `SELECT device_id, owner_user_id, device_type, device_name, status, capabilities
-         FROM wisdo_devices
-        WHERE device_id = $1 AND token_hash = $2 AND status = 'active'
-        LIMIT 1`,
-      [id, hashToken(token)],
+      `WITH authenticated AS (
+         SELECT device_id, owner_user_id, device_type, device_name, status, capabilities
+           FROM wisdo_devices
+          WHERE device_id = $1 AND token_hash = $2 AND status = 'active'
+            AND ($3::text IS NULL OR device_type = $3)
+          LIMIT 1
+       ), touch AS (
+         UPDATE wisdo_devices d SET last_seen_at = NOW(), updated_at = NOW()
+           FROM authenticated a
+          WHERE d.device_id = a.device_id AND d.token_hash = $2 AND d.status = 'active'
+            AND (d.last_seen_at IS NULL OR d.last_seen_at < NOW() - INTERVAL '15 seconds')
+         RETURNING d.device_id
+       )
+       SELECT * FROM authenticated`,
+      [id, hashToken(token), expectedType || null],
     );
-    const device = result.rows[0] || null;
-    if (!device) return null;
-    if (expectedType && device.device_type !== expectedType) return null;
-    await this.pool.query(
-      `UPDATE wisdo_devices SET last_seen_at = NOW(), updated_at = NOW() WHERE device_id = $1`,
-      [id],
-    );
-    return device;
+    return result.rows[0] || null;
   }
 
   async enrollDevice({ enrollmentCode, deviceId, deviceName, deviceType, token, capabilities = {} }) {
@@ -191,6 +188,7 @@ export class WisdoCommandBusService {
   async leaseCommands(device, limit = 10) {
     if (!['desktop-agent','pi-edge'].includes(device.device_type)) return [];
     const client = await this.pool.connect();
+    let releaseError;
     try {
       await client.query('BEGIN');
       const result = await client.query(
@@ -213,8 +211,13 @@ export class WisdoCommandBusService {
       }
       await client.query('COMMIT');
       return result.rows.map((row) => ({ ...row, status: 'leased' }));
-    } catch (error) { await client.query('ROLLBACK'); throw error; }
-    finally { client.release(); }
+    } catch (error) {
+      // Rollback may also fail during an outage; retain the original failure and
+      // discard the connection rather than return uncertain transaction state.
+      releaseError = error;
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally { client.release(releaseError); }
   }
 
   async completeCommand(device, commandId, input = {}) {
