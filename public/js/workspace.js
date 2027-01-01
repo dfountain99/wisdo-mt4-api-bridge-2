@@ -811,6 +811,7 @@ ${result.secret}`)}catch(error){status.className='form-status error';status.text
       const url = new URL(location.href);
       url.searchParams.set('lane', select.value);
       history.replaceState(null, '', `${url.pathname}${url.search}`);
+      updateTradingNav();
       drawFunction();
     };
   }
@@ -1235,9 +1236,84 @@ ${result.secret}`)}catch(error){status.className='form-status error';status.text
     const deleteButton = document.querySelector('#delete-profile'); if (deleteButton) deleteButton.onclick = async () => { if (!confirm('Permanently delete your WISDO account data?')) return; await api('/api/v2/me', { method: 'DELETE' }); location.href = '/logout'; };
   }
 
+
+  const tradingTabs = [
+    ['trading-engine', 'Overview'], ['copier-engine', 'Copier Engine'],
+    ['analyzer', 'Insight Engine'], ['lane-audit', 'Lane Audit'],
+    ['lane-intelligence', 'Lane Intelligence'],
+  ];
+  function tradingHref(page, lane = new URLSearchParams(location.search).get('lane')) {
+    return '/app/' + page + (lane ? '?lane=' + encodeURIComponent(lane) : '');
+  }
+  function updateTradingNav() {
+    if (!tradingTabs.some(([page]) => page === currentPage)) return;
+    let nav = document.getElementById('trading-engine-nav');
+    if (!nav) {
+      nav = document.createElement('nav');
+      nav.id = 'trading-engine-nav';
+      nav.setAttribute('aria-label', 'Trading Engine workspaces');
+      nav.className = 'card';
+      nav.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 18px;padding:12px';
+      root().before(nav);
+    }
+    nav.innerHTML = tradingTabs.map(([page,label]) =>
+      `<a class="btn ${currentPage === page ? 'primary' : 'ghost'}" ${currentPage === page ? 'aria-current="page"' : ''} href="${html(tradingHref(page))}">${html(label)}</a>`).join('');
+  }
+  async function drawTradingEngine() {
+    const query = new URLSearchParams(location.search);
+    let data;
+    try {
+      data = await api('/api/v2/trading-engine' + (query.get('lane') ? '?lane=' + encodeURIComponent(query.get('lane')) : ''));
+    } catch (error) {
+      root().innerHTML = `<section class="card"><h2>Trading Engine unavailable</h2><p>${html(error.message)}</p><a class="btn" href="/app/trading-engine">Reload overview</a></section>`;
+      return;
+    }
+    const lane = data.selectedLane;
+    const accounts = data.accounts || [];
+    const totals = data.totals || {};
+    const copier = data.copier || {};
+    const audit = data.audit || {};
+    const intel = data.intelligence || {};
+    const insight = data.insights || {};
+    if (lane && query.get('lane') !== lane.laneId) {
+      query.set('lane', lane.laneId);
+      historyReplace(query);
+    }
+    updateTradingNav();
+    const fmt = (n, currency) => {
+      if(n == null) return '—';
+      try { return currency ? new Intl.NumberFormat(undefined,{style:'currency',currency}).format(n) : Number(n).toLocaleString(); }
+      catch { return Number(n).toLocaleString(); }
+    };
+    const pct = n => n == null ? '—' : Number(n).toFixed(1) + '%';
+    const links = (page,text) => `<a class="btn ghost" href="${html(tradingHref(page,lane?.laneId))}">${html(text)}</a>`;
+    root().innerHTML = `<div class="workspace-heading"><div><h1>Trading Engine</h1><p class="muted">One operational view for performance, execution and evidence.</p></div><div class="actions">${data.lanes?.length ? laneSelector([{laneId:'portfolio',name:'All owned accounts'},...data.lanes],lane?.laneId||'portfolio','trading-engine-lane') : ''}<button class="btn ghost" id="trading-engine-refresh">Refresh</button></div></div>
+      <section class="card portfolio-hero"><div class="card-head"><div><small>${lane ? 'Selected Culture Lane' : 'Owned accounts'}</small><h2>${html(lane?.name || 'Portfolio overview')}</h2></div><span class="status-pill ${copier.relayVerified ? 'connected' : 'waiting'}">${copier.relayVerified ? 'Relay checked' : 'Relay unverified'}</span></div>
+        <div class="grid4"><div><small>Owned equity</small><div class="metric">${fmt(totals.equity,totals.currency)}</div></div><div><small>Owned balance</small><div class="metric">${fmt(totals.balance,totals.currency)}</div></div><div><small>Floating P/L</small><div class="metric">${fmt(totals.floatingPL,totals.currency)}</div></div><div><small>Fresh reporters</small><div class="metric">${accounts.filter(a=>a.status==='online').length}/${accounts.length}</div></div></div>
+        ${totals.complete ? '' : '<p class="muted">Totals are unavailable until fresh, same-currency telemetry is complete. Shared accounts are not included.</p>'}
+        <small class="muted">Snapshot: ${html(new Date(data.generatedAt).toLocaleString())} · read-only</small>
+      </section>
+      ${data.warnings?.length ? `<section class="card" style="margin-top:16px"><h3>Needs attention</h3><ul>${data.warnings.map(w=>`<li>${html(w)}</li>`).join('')}</ul></section>` : ''}
+      <section class="grid2" style="margin-top:16px">
+        <article class="card"><h3>Copier Engine</h3><div class="metric">${Number(copier.registered||0)}/${copier.rules?.length||0}</div><p class="muted">Rules with matched active relay and available receiver. Registration is not trade execution confirmation.</p><div class="actions">${links('copier-engine','Manage copier & symbol routing')}</div></article>
+        <article class="card"><h3>Insight Engine</h3><div class="grid2"><div><small>Closed ledger records</small><div class="metric">${insight.ledgerClosed||0}</div></div><div><small>Observed win rate</small><div class="metric">${pct(insight.observedWinRate)}</div></div></div><p class="muted">${html(insight.source||'No ledger data')} · ${insight.pricedClosed||0} priced closes</p>${links('analyzer','Open full performance analysis')}</article>
+        <article class="card"><h3>Lane Audit</h3><div class="grid3"><div><small>Genomes</small><div class="metric">${audit.genomes||0}</div></div><div><small>Timeline</small><div class="metric">${audit.timeline||0}</div></div><div><small>Finalized passports</small><div class="metric">${audit.finalizedPassports||0}</div></div></div><p class="muted">${audit.lastEvent ? html(audit.lastEvent.type) : 'No audit event in scope'}</p>${links('lane-audit','Inspect evidence')}</article>
+        <article class="card"><h3>Lane Intelligence</h3><div class="metric">${pct(intel.confidence)}</div><p class="muted">${intel.sampleSize == null ? 'No confirmed DNA sample' : html(intel.sampleSize)+' passport sample'} · ${intel.reports||0} saved report(s)</p>${intel.observations?.length ? `<ul>${intel.observations.map(o=>`<li>${html(o)}</li>`).join('')}</ul>` : '<p>No saved observations. Open the intelligence workspace to generate a report.</p>'}${links('lane-intelligence','Open lane coach')}</article>
+      </section>
+      <section class="card table-wrap" style="margin-top:16px"><h3>Owned account health</h3><table><thead><tr><th>Account</th><th>Reporter</th><th>Equity</th><th>Last sync</th></tr></thead><tbody>${accounts.length ? accounts.map(a=>`<tr><td>${html(a.name)}</td><td><span class="status-pill ${a.status==='online'?'connected':'waiting'}">${html(a.status)}</span></td><td>${fmt(a.equity,a.currency)}</td><td>${html(a.lastSyncAt?new Date(a.lastSyncAt).toLocaleString():'No heartbeat')}</td></tr>`).join(''):'<tr><td colspan="4">No owned accounts in scope.</td></tr>'}</tbody></table></section>
+      <section class="card table-wrap" style="margin-top:16px"><h3>Relay registration</h3><table><thead><tr><th>Leader</th><th>Receiver</th><th>Evidence</th></tr></thead><tbody>${copier.rules?.length?copier.rules.map(r=>`<tr><td>${html(r.leaderAccountId)}</td><td>${html(r.receiverAccountId)}</td><td>${html(r.status.replaceAll('_',' '))}</td></tr>`).join(''):'<tr><td colspan="3">No saved copier rules in scope.</td></tr>'}</tbody></table></section>`;
+    bindLaneSelector(drawTradingEngine,'trading-engine-lane');
+    document.getElementById('trading-engine-refresh').onclick = drawTradingEngine;
+  }
+  function historyReplace(query) {
+    history.replaceState(null,'',location.pathname+(query.size?'?'+query.toString():''));
+  }
+
   async function renderCurrentPage() {
     if (activeRequest) activeRequest.abort?.();
-    if (currentPage === 'command-center') await drawCommandCenter();
+    updateTradingNav();
+    if (currentPage === 'trading-engine') await drawTradingEngine();
+    else if (currentPage === 'command-center') await drawCommandCenter();
     else if (currentPage === 'dashboard') await drawDashboard();
     else if (currentPage === 'accounts') await drawAccounts();
     else if (currentPage === 'copier-engine') await drawRules();
